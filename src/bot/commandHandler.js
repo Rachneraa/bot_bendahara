@@ -20,6 +20,87 @@ export function hasActiveSession(sessionKey) {
 export const parseKasEntries = formatter.parseKasEntries;
 export const parseAmount = formatter.parseAmount;
 
+export function parseExamLines(rawText) {
+  const rawLines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const exams = [];
+
+  // Default exam type dari teks awal jika ada (misal: '!bot ujian tambah uts' atau '!bot uts tambah')
+  let defaultType = 'uts';
+  const firstLineMatch = rawLines[0]?.match(/\b(uts|uas)\b/i);
+  if (firstLineMatch) {
+    defaultType = firstLineMatch[1].toLowerCase();
+  }
+
+  for (const rawLine of rawLines) {
+    // Bersihkan prefix perintah jika ada di baris
+    let line = rawLine
+      .replace(/^!bot\s+(?:ujian|uts|uas)\s+(?:tambah|add)\s*/i, '')
+      .replace(/^!bot\s+(?:ujian|uts|uas)\s*/i, '')
+      .trim();
+    if (!line) continue;
+
+    // Deteksi tanggal (ISO YYYY-MM-DD atau DD-MM-YYYY atau DD/MM/YYYY)
+    let exam_date = null;
+    let beforeDate = '';
+    let afterDate = '';
+
+    const isoDateMatch = line.match(/\b(\d{4}[-/]\d{2}[-/]\d{2})\b/);
+    const idDateMatch = line.match(/\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b/);
+
+    if (isoDateMatch) {
+      exam_date = isoDateMatch[1].replace(/\//g, '-');
+      beforeDate = line.slice(0, isoDateMatch.index).trim();
+      afterDate = line.slice(isoDateMatch.index + isoDateMatch[0].length).trim();
+    } else if (idDateMatch) {
+      const dd = String(idDateMatch[1]).padStart(2, '0');
+      const mm = String(idDateMatch[2]).padStart(2, '0');
+      const yyyy = idDateMatch[3];
+      exam_date = `${yyyy}-${mm}-${dd}`;
+      beforeDate = line.slice(0, idDateMatch.index).trim();
+      afterDate = line.slice(idDateMatch.index + idDateMatch[0].length).trim();
+    } else {
+      continue;
+    }
+
+    // Tipe ujian: uts atau uas
+    let exam_type = defaultType;
+    if (/\buas\b/i.test(beforeDate)) exam_type = 'uas';
+    else if (/\buts\b/i.test(beforeDate)) exam_type = 'uts';
+
+    // Cari jam: HH:mm-HH:mm atau HH.mm-HH.mm atau dengan s.d / sampai
+    const timeMatch = afterDate.match(/(\d{1,2}[\.:]\d{2})\s*(?:-|s\.?d\.?|sampai)\s*(\d{1,2}[\.:]\d{2})/i);
+    if (!timeMatch) continue;
+
+    const startTimeRaw = timeMatch[1].replace('.', ':');
+    const endTimeRaw = timeMatch[2].replace('.', ':');
+    const start_time = startTimeRaw.length === 5 ? `${startTimeRaw}:00` : (startTimeRaw.length === 4 ? `0${startTimeRaw}:00` : startTimeRaw);
+    const end_time = endTimeRaw.length === 5 ? `${endTimeRaw}:00` : (endTimeRaw.length === 4 ? `0${endTimeRaw}:00` : endTimeRaw);
+
+    // Ambil detail setelah jam
+    const details = afterDate.slice(timeMatch.index + timeMatch[0].length).trim();
+    const parts = details.split('|').map(p => p.trim());
+
+    let course_name = (parts[0] || '').replace(/^[-•*]\s*/, '').trim();
+    let room = parts[1] || 'Sesuai info';
+    let notes = parts.length > 2 ? parts.slice(2).join(' | ').trim() : '';
+    if (notes === '-' || notes === '–') notes = '';
+
+    if (course_name) {
+      exams.push({
+        exam_type,
+        exam_date,
+        start_time,
+        end_time,
+        course_name,
+        room,
+        notes
+      });
+    }
+  }
+
+  return exams;
+}
+
 export function parseScheduleLines(rawText) {
   const textWithoutCmd = rawText.replace(/^!bot\s+jadwal\s+tambah\s*/i, '').trim();
   if (!textWithoutCmd) return [];
@@ -971,52 +1052,56 @@ export async function handleUjianCommand(rawText, args, messageInfo, reply, isAd
     return;
   }
 
-  // 3. Tambah Jadwal Ujian
+  // 3. Tambah Jadwal Ujian (Mendukung 1 baris maupun banyak baris / multi-line)
   if (action === 'tambah' || action === 'add') {
-    const typeParam = (args[3] || 'uts').toLowerCase();
-    const exam_type = ['uts', 'uas'].includes(typeParam) ? typeParam : 'uts';
-    const dateParam = args[4];
-    const timeParam = args[5];
+    const parsedExams = parseExamLines(rawText);
 
-    if (!dateParam || !timeParam || !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+    if (parsedExams.length === 0) {
       await reply(
-        `❌ Format tanggal atau jam salah!\n\n` +
-        `*Gunakan Format:*\n` +
+        `❌ Format penambahan jadwal ujian tidak valid!\n\n` +
+        `*Format Satuan:*\n` +
         `\`!bot ujian tambah <uts/uas> <YYYY-MM-DD> <HH:mm>-<HH:mm> <matkul> | <ruang> | <catatan>\`\n\n` +
-        `*Contoh:*\n` +
-        `\`!bot ujian tambah uts 2026-11-23 08:00-10:00 Kalkulus | R. 401 | Buka buku, bawa kalkulator\``
+        `*Contoh Satuan:*\n` +
+        `\`!bot ujian tambah uts 2026-11-23 08:00-10:00 Kalkulus | R. 401 | Buka buku, bawa kalkulator\`\n\n` +
+        `💡 *Mendukung Input Sekaligus (Multi-baris):*\n` +
+        `Anda dapat menyalin banyak baris sekaligus dalam 1 pesan WhatsApp!`
       );
       return;
     }
 
-    const [startTimeRaw, endTimeRaw] = timeParam.split('-');
-    const start_time = startTimeRaw.includes(':') ? (startTimeRaw.length === 5 ? `${startTimeRaw}:00` : startTimeRaw) : `${startTimeRaw}:00:00`;
-    const end_time = (endTimeRaw || startTimeRaw).includes(':') ? ((endTimeRaw || startTimeRaw).length === 5 ? `${endTimeRaw || startTimeRaw}:00` : (endTimeRaw || startTimeRaw)) : `${endTimeRaw || startTimeRaw}:00:00`;
+    // Jika lebih dari 1 baris (input massal / bulk add)
+    if (parsedExams.length > 1) {
+      const addedList = [];
+      for (const item of parsedExams) {
+        const newId = await jadwalService.addExamSchedule(item);
+        addedList.push({ ...item, id: newId });
+      }
 
-    const remainingText = args.slice(6).join(' ').trim();
-    const parts = remainingText.split('|').map(s => s.trim());
-    const course_name = parts[0] || 'Mata Kuliah';
-    const room = parts[1] || 'Sesuai info';
-    const notes = parts[2] || '';
+      let resMsg = `✅ *${addedList.length} JADWAL UJIAN BERHASIL DITAMBAHKAN!*\n\n`;
+      addedList.forEach((ex, idx) => {
+        const dateStr = formatter.formatDateIndo(new Date(ex.exam_date));
+        const jam = `${formatter.formatTime(ex.start_time)} s.d ${formatter.formatTime(ex.end_time)}`;
+        resMsg += `${idx + 1}. *${ex.course_name}* (${ex.exam_type.toUpperCase()})\n`;
+        resMsg += `   🗓️ ${dateStr} | 🕧 ${jam} WIB\n`;
+        resMsg += `   📍 Ruang: ${ex.room}${ex.notes ? ` | 🎒 ${ex.notes}` : ''}\n\n`;
+      });
+      resMsg += `💡 _Pengingat otomatis H-1 malam (20:00 WIB) & 3 jam sebelum ujian akan aktif otomatis!_`;
 
-    const newId = await jadwalService.addExamSchedule({
-      exam_type,
-      exam_date: dateParam,
-      start_time,
-      end_time,
-      course_name,
-      room,
-      notes
-    });
+      await reply(resMsg.trim());
+      return;
+    }
 
-    const dateStr = formatter.formatDateIndo(new Date(dateParam));
+    // Jika 1 baris
+    const single = parsedExams[0];
+    const newId = await jadwalService.addExamSchedule(single);
+    const dateStr = formatter.formatDateIndo(new Date(single.exam_date));
     await reply(
       `✅ *JADWAL UJIAN BERHASIL DITAMBAHKAN!*\n\n` +
-      `[ID: ${newId}] *${course_name}* (${exam_type.toUpperCase()})\n` +
+      `[ID: ${newId}] *${single.course_name}* (${single.exam_type.toUpperCase()})\n` +
       `🗓️ Tanggal : *${dateStr}*\n` +
-      `🕧 Waktu   : ${formatter.formatTime(start_time)} s.d ${formatter.formatTime(end_time)} WIB\n` +
-      `📍 Ruang   : ${room}\n` +
-      (notes ? `🎒 Catatan : ${notes}\n` : '') +
+      `🕧 Waktu   : ${formatter.formatTime(single.start_time)} s.d ${formatter.formatTime(single.end_time)} WIB\n` +
+      `📍 Ruang   : ${single.room}\n` +
+      (single.notes ? `🎒 Catatan : ${single.notes}\n` : '') +
       `\n💡 _Pengingat otomatis H-1 malam & 3 jam sebelum ujian akan dikirim ke grup._`
     );
     return;
