@@ -1,256 +1,125 @@
-<%- include('layout/header', { pageTitle: 'Overview Dashboard', pageDesc: 'Monitoring status bot, pairing WhatsApp, saldo kas, dan jadwal hari ini' }) %>
+<%- include('layout/header', { pageTitle: 'Dashboard', pageDesc: 'Ringkasan Sisa saldo Kas, Mahasiswa, Acara dan jadwal' }) %>
 
-<!-- WhatsApp Bot Status Banner -->
-<div id="waStatusContainer" data-status="<%= botState.status %>" class="glass-card" style="border-left: 4px solid <%= botState.status === 'connected' ? 'var(--accent-emerald)' : (botState.status === 'waiting_code' ? 'var(--accent-amber)' : 'var(--accent-rose)') %>;">
-  <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
-    <div style="display: flex; align-items: center; gap: 14px;">
-      <div style="font-size: 2rem;">
-        <%= botState.status === 'connected' ? '🟢' : (botState.status === 'waiting_code' ? '⏳' : '🔴') %>
+<%
+  const paidCount = (typeof monthlyStatus !== 'undefined' && monthlyStatus && typeof monthlyStatus.totalPaid === 'number')
+    ? monthlyStatus.totalPaid
+    : 0;
+  const totalCount = Number(totalMembers || 0);
+  const progressPct = totalCount > 0 ? Math.min(100, Math.round((paidCount / totalCount) * 100)) : 0;
+  const mainGroupLabel = (typeof targetGroupName !== 'undefined' && targetGroupName)
+    ? targetGroupName
+    : (targetGroup || 'Belum diatur');
+  const expensesList = (typeof recentExpenses !== 'undefined' && Array.isArray(recentExpenses)) ? recentExpenses : [];
+  const weekSchedules = (typeof weeklySchedules !== 'undefined' && Array.isArray(weeklySchedules)) ? weeklySchedules : [];
+%>
+
+<!-- Top Bento Grid -->
+<section class="dashboard-bento">
+  <!-- Sisa Saldo Kas -->
+  <div class="bento-card">
+    <div class="bento-label">Sisa Saldo Kas :</div>
+    <div class="bento-value"><%= formatter.formatRupiah(saldoSummary.saldo) %></div>
+  </div>
+
+  <!-- Mahasiswa Aktif -->
+  <div class="bento-card">
+    <div class="bento-label">Mahasiswa Aktif :</div>
+    <div class="bento-value"><%= totalCount %> Orang</div>
+  </div>
+
+  <!-- Pengeluaran Terakhir (Kolom Kanan Tinggi) -->
+  <div class="bento-card bento-expenses">
+    <div class="bento-label">Pengeluaran Terakhir:</div>
+    <% if (expensesList.length === 0) { %>
+      <div class="empty-state-box">Belum ada pengeluaran tercatat.</div>
+    <% } else { %>
+      <div class="table-responsive">
+        <table class="expense-table">
+          <thead>
+            <tr>
+              <th>No</th>
+              <th>Total</th>
+              <th>Alasan</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% expensesList.forEach((exp, idx) => { %>
+              <tr>
+                <td><%= idx + 1 %></td>
+                <td class="expense-amount">-<%= formatter.formatRupiah(exp.amount) %></td>
+                <td><%= exp.description || '-' %></td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
       </div>
-      <div>
-        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-          <h3 style="font-size: 1.15rem; font-weight: 700;">Status Koneksi WhatsApp</h3>
-          <% if (typeof isBridge !== 'undefined' && isBridge) { %>
-            <span class="badge" style="background: rgba(99, 102, 241, 0.2); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.4);">🌐 Bridge Server cPanel</span>
-          <% } %>
-          <% if (botState.status === 'connected') { %>
-            <span class="badge badge-connected"><span class="status-dot"></span> Terhubung (<%= botState.botNumber %>)</span>
-          <% } else if (botState.status === 'waiting_code') { %>
-            <span class="badge badge-waiting"><span class="status-dot"></span> Menunggu Input Kode di HP</span>
-          <% } else { %>
-            <span class="badge badge-disconnected"><span class="status-dot"></span> Terputus / Belum Taut</span>
-          <% } %>
-        </div>
-        <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;">
-          <% if (botState.status === 'connected') { %>
-            Bot aktif dan siap merespon perintah <code>!bot</code> dari admin serta mengirim notifikasi otomatis.
-          <% } else if (botState.status === 'waiting_code') { %>
-            Buka WhatsApp di HP Anda &gt; Perangkat Tertaut &gt; Tautkan dengan nomor telepon, lalu masukkan kode 8 digit di bawah.
-          <% } else { %>
-            Silakan masukkan nomor telepon bot di bawah untuk mendapatkan kode pairing 8 digit.
-          <% } %>
-        </p>
+    <% } %>
+  </div>
 
-        <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px;">
-          <span style="font-size: 0.76rem; background: rgba(255,255,255,0.06); padding: 4px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); color: var(--text-main);">
-            👑 <strong>Grup Utama:</strong> <%= targetGroup || 'Belum diatur (!bot setgroup)' %>
-          </span>
-          <span style="font-size: 0.76rem; background: rgba(99, 102, 241, 0.12); padding: 4px 10px; border-radius: var(--radius-sm); border: 1px solid rgba(99, 102, 241, 0.3); color: #c7d2fe;">
-            🧪 <strong>Grup Testing:</strong> <%= testGroup || 'Belum diatur (!bot settestgroup)' %>
-          </span>
-        </div>
-      </div>
+  <!-- Iuran Bulan Sekarang -->
+  <div class="bento-card">
+    <div class="bento-label">
+      Iuran Bulan Sekarang<%= (typeof monthlyStatus !== 'undefined' && monthlyStatus.monthName) ? ' (' + monthlyStatus.monthName + ')' : '' %> :
     </div>
-
-    <div>
-      <% if (botState.status !== 'connected' && !(typeof isBridge !== 'undefined' && isBridge)) { %>
-        <button onclick="openModal('modalPairing')" class="btn btn-primary btn-sm">
-          📱 Hubungkan Nomor WA
-        </button>
-      <% } else if (typeof isBridge !== 'undefined' && isBridge) { %>
-        <a href="https://bendahara.riachoune.my.id" target="_blank" class="btn btn-secondary btn-sm" title="Buka dashboard server cPanel">
-          🔗 Buka Server cPanel ↗
-        </a>
-      <% } %>
+    <div class="bento-value"><%= paidCount %> / <%= totalCount %> Lunas</div>
+    <div class="dues-progress-track" role="progressbar" aria-valuenow="<%= progressPct %>" aria-valuemin="0" aria-valuemax="100" aria-label="Progres iuran bulan ini">
+      <div class="dues-progress-fill" style="width: <%= progressPct %>%;"></div>
     </div>
   </div>
 
-  <!-- Box Khusus Pairing Code -->
-  <% if (botState.pairingCode) { %>
-    <div style="margin-top: 20px;" class="pairing-box" id="activePairingBox" data-created-at="<%= botState.pairingCodeCreatedAt || 0 %>">
-      <div>
-        <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 6px;">
-          🔑 Masukkan kode ini pada WhatsApp HP Anda:
-        </p>
-        <div class="pairing-code-display" id="pairingCodeVal">
-          <%= botState.pairingCode %>
-        </div>
-        <div id="pairingTimerInfo" style="margin-top: 6px; font-size: 0.82rem;">
-          <span id="pairingCountdownText" style="color: var(--accent-amber); font-weight: 600;">
-            ⏳ Berlaku: <span id="timerSeconds">60</span> detik
-          </span>
-        </div>
-      </div>
-      <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-        <button onclick="copyPairingCode('<%= botState.pairingCode %>')" class="btn btn-secondary">
-          📋 Salin Kode
-        </button>
-        <button onclick="openModal('modalPairing')" class="btn btn-primary btn-sm">
-          🔄 Minta Kode Baru
-        </button>
-      </div>
-    </div>
-  <% } %>
-</div>
+  <!-- Grub Utama -->
+  <div class="bento-card">
+    <div class="bento-label">Grub Utama :</div>
+    <div class="bento-value" title="<%= targetGroup || '' %>"><%= mainGroupLabel %></div>
+    <% if (typeof testGroup !== 'undefined' && testGroup) { %>
+      <div class="bento-sub">Grup Testing aktif</div>
+    <% } %>
+  </div>
+</section>
 
-<!-- Quick Stats -->
-<div class="stats-grid">
-  <div class="stat-card">
-    <div class="stat-icon" style="color: var(--accent-emerald);">💰</div>
-    <div class="stat-info">
-      <p>Sisa Saldo Kas</p>
-      <h3><%= formatter.formatRupiah(saldoSummary.saldo) %></h3>
-    </div>
+<!-- Jadwal Minggu Ini -->
+<section class="bento-card bento-schedule">
+  <div class="bento-schedule-header">
+    <h2 class="bento-schedule-title">JADWAL MINGGU INI</h2>
+    <a href="/schedules" class="btn btn-secondary btn-sm">Kelola Jadwal →</a>
   </div>
 
-  <div class="stat-card">
-    <div class="stat-icon" style="color: var(--accent-cyan);">👥</div>
-    <div class="stat-info">
-      <p>Mahasiswa Terdaftar</p>
-      <h3><%= totalMembers %> Orang</h3>
-    </div>
-  </div>
-
-  <div class="stat-card">
-    <div class="stat-icon" style="color: var(--accent-primary);">📚</div>
-    <div class="stat-info">
-      <p>Jadwal <%= todayDay.toUpperCase() %></p>
-      <h3><%= todaySchedules.length %> Mata Kuliah</h3>
-    </div>
-  </div>
-
-  <div class="stat-card">
-    <div class="stat-icon" style="color: var(--accent-amber);">📅</div>
-    <div class="stat-info">
-      <p>Iuran Kas Bulan <%= (typeof monthlyStatus !== 'undefined' && monthlyStatus.monthName) ? monthlyStatus.monthName : 'Aktif' %></p>
-      <h3><%= typeof monthlyStatus !== 'undefined' ? monthlyStatus.totalPaid : 0 %> / <%= totalMembers %> Lunas</h3>
-    </div>
-  </div>
-</div>
-
-<!-- Jadwal Kuliah Hari Ini -->
-<div class="glass-card">
-  <div class="card-header">
-    <h3 class="card-title">
-      <span>📖</span> Jadwal Kuliah Hari Ini (<%= todayDay.toUpperCase() %>)
-    </h3>
-    <a href="/schedules" class="btn btn-secondary btn-sm">Kelola Seluruh Jadwal →</a>
-  </div>
-
-  <% if (todaySchedules.length === 0) { %>
-    <div style="text-align: center; padding: 36px 20px; color: var(--text-dim);">
-      <div style="font-size: 2.5rem; margin-bottom: 8px;">🎉</div>
-      <p>Tidak ada perkuliahan hari ini! Nikmati waktu istirahat Anda.</p>
-    </div>
+  <% if (weekSchedules.length === 0) { %>
+    <div class="empty-state-box">Belum ada jadwal kuliah aktif minggu ini.</div>
   <% } else { %>
     <div class="table-responsive">
-      <table>
+      <table class="schedule-table">
         <thead>
           <tr>
-            <th>Jam</th>
-            <th>Mata Kuliah</th>
-            <th>Dosen Pengampu</th>
-            <th>Catatan / Ruangan</th>
-            <th>Status Notifikasi</th>
+            <th>NO</th>
+            <th>MATKUL</th>
+            <th>DOSEN</th>
+            <th>RENTANG JAM</th>
+            <th>CATATAN / LOKASI</th>
           </tr>
         </thead>
         <tbody>
-          <% todaySchedules.forEach(s => { %>
+          <% weekSchedules.forEach((s, idx) => { %>
+            <%
+              const startT = formatter.formatTime(s.status_override === 'pindah' && s.override_start_time ? s.override_start_time : s.start_time);
+              const endT = formatter.formatTime(s.status_override === 'pindah' && s.override_end_time ? s.override_end_time : s.end_time);
+              const dayName = s.status_override === 'pindah' && s.override_day ? s.override_day : s.day_of_week;
+            %>
             <tr>
-              <td><strong><%= formatter.formatTime(s.start_time) %> - <%= formatter.formatTime(s.end_time) %></strong></td>
-              <td><span style="font-weight: 600; color: #fff;"><%= s.course_name %></span></td>
+              <td><%= idx + 1 %></td>
+              <td><strong><%= s.course_name %></strong></td>
               <td><%= s.lecturer %></td>
               <td>
-                <% if (s.note) { %>
-                  <%= s.note %>
-                <% } else { %>
-                  <span style="color: var(--text-dim);">-</span>
-                <% } %>
+                <span class="schedule-day-pill"><%= dayName %></span>
+                <span><%= startT %> - <%= endT %></span>
               </td>
-              <td>
-                <span class="badge badge-connected">Otomatis (H-5 & H-0)</span>
-              </td>
+              <td><%= s.note || '-' %></td>
             </tr>
           <% }) %>
         </tbody>
       </table>
     </div>
   <% } %>
-</div>
-
-<!-- Modal Minta Pairing Code / QR Code -->
-<div class="modal-overlay" id="modalPairing">
-  <div class="modal-content" style="max-width: 520px;">
-    <div class="card-header">
-      <h3 class="card-title">Hubungkan Akun WhatsApp Bot</h3>
-      <button onclick="closeModal('modalPairing')" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
-    </div>
-
-    <!-- Tab Pilihan Metode Tautkan -->
-    <div style="display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px;">
-      <button type="button" id="tabBtnPairCode" onclick="switchPairMethod('code')" class="btn btn-primary btn-sm" style="flex: 1;">
-        🔢 Opsi 1: Kode Telepon (8 Digit)
-      </button>
-      <button type="button" id="tabBtnPairQR" onclick="switchPairMethod('qr')" class="btn btn-secondary btn-sm" style="flex: 1;">
-        📷 Opsi 2: Scan QR Code
-      </button>
-    </div>
-
-    <!-- PANE 1: PAIRING CODE NOMOR TELEPON -->
-    <div id="panePairCode">
-      <form id="formPairingCode">
-        <div class="form-group">
-          <label for="pairingPhone">Nomor WhatsApp Bot (Format: 628xxxx)</label>
-          <input type="text" id="pairingPhone" name="phoneNumber" placeholder="Contoh: 6281234567890" value="<%= botState.botNumber || '' %>" required>
-          <small style="color: var(--text-dim); margin-top: 4px;">Pastikan diawali kode negara 62 tanpa spasi atau strip.</small>
-        </div>
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 24px; flex-wrap: wrap;">
-          <button type="button" onclick="handleResetSession()" class="btn btn-secondary btn-sm" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.3);" title="Hapus sesi lama yang logout / gagal taut">
-            🧹 Reset Sesi Bersih
-          </button>
-          <div style="display: flex; gap: 10px;">
-            <button type="button" onclick="closeModal('modalPairing')" class="btn btn-secondary">Tutup</button>
-            <button type="submit" class="btn btn-primary" id="btnSubmitPairing">Dapatkan Pairing Code</button>
-          </div>
-        </div>
-      </form>
-
-      <!-- Hasil Pairing Code Langsung di Dalam Modal (Tanpa Reload) -->
-      <div id="modalPairingResult" style="display: none; margin-top: 20px; padding: 18px; background: rgba(0, 0, 0, 0.4); border: 2px solid var(--accent-primary); border-radius: var(--radius-md); text-align: center;">
-        <p style="font-size: 0.88rem; color: var(--text-muted); margin: 0 0 6px 0;">
-          🔑 Masukkan kode ini pada WhatsApp HP Anda:
-        </p>
-        <div id="modalCodeDisplay" style="font-size: 2.4rem; font-weight: 800; letter-spacing: 6px; color: var(--accent-cyan); font-family: monospace; padding: 10px 0; user-select: all;">
-          ---- - ----
-        </div>
-        <div style="margin: 6px 0 12px 0; font-size: 0.88rem;">
-          <span id="modalCountdown" style="color: var(--accent-amber); font-weight: 600;">
-            ⏳ Berlaku: <span id="modalSeconds">60</span> detik
-          </span>
-        </div>
-        <div style="display: flex; justify-content: center; gap: 10px;">
-          <button type="button" id="btnModalCopyCode" class="btn btn-secondary btn-sm" style="font-size: 0.85rem; padding: 6px 14px;">
-            📋 Salin Kode
-          </button>
-        </div>
-        <div style="margin-top: 16px; font-size: 0.8rem; color: var(--text-muted); text-align: left; background: rgba(255,255,255,0.03); padding: 12px 14px; border-radius: 6px; line-height: 1.5;">
-          <strong style="color: var(--text-color);">📱 Langkah Input di HP:</strong><br>
-          1. Buka aplikasi WhatsApp di HP Anda.<br>
-          2. Masuk ke <strong>Perangkat Tertaut</strong> &gt; <strong>Tautkan Perangkat</strong>.<br>
-          3. Ketuk tulisan <strong>Tautkan dengan nomor telepon saja</strong> di bagian bawah layar.<br>
-          4. Masukkan 8 digit kode di atas sebelum hitung mundur habis.
-        </div>
-      </div>
-    </div>
-
-    <!-- PANE 2: SCAN QR CODE -->
-    <div id="panePairQR" style="display: none; text-align: center; padding: 10px 0;">
-      <p style="font-size: 0.88rem; color: var(--text-muted); margin-bottom: 12px;">
-        Buka WhatsApp di HP &gt; <strong>Perangkat Tertaut</strong> &gt; <strong>Tautkan Perangkat</strong>, lalu scan QR Code di bawah dengan kamera WhatsApp:
-      </p>
-      <div id="qrLoadingText" style="color: var(--accent-amber); font-size: 0.85rem; padding: 20px 0; display: <%= botState.qr ? 'none' : 'block' %>;">
-        ⏳ Menyiapkan QR Code WhatsApp... (Tunggu beberapa detik)
-      </div>
-      <div id="qrContainer" style="display: <%= botState.qr ? 'block' : 'none' %>; margin: 10px auto;">
-        <img id="qrImageTag" src="https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=<%= encodeURIComponent(botState.qr || '') %>" style="width: 220px; height: 220px; border-radius: 10px; background: white; padding: 10px; border: 3px solid var(--accent-cyan); display: inline-block;">
-      </div>
-      <div style="margin-top: 14px;">
-        <button type="button" onclick="handleResetSession()" class="btn btn-secondary btn-sm">
-          🔄 Muat Ulang QR Baru
-        </button>
-      </div>
-    </div>
-  </div>
-</div>
+</section>
 
 <%- include('layout/footer') %>

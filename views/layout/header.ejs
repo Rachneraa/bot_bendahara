@@ -1,80 +1,159 @@
+<%
+  const safeBot = (typeof botState !== 'undefined' && botState)
+    ? botState
+    : { status: 'disconnected', botNumber: null, pairingCode: null, qr: null };
+  const isConnected = safeBot.status === 'connected';
+  const isWaiting = safeBot.status === 'waiting_code';
+  const statusClass = isConnected ? 'is-connected' : (isWaiting ? 'is-waiting' : 'is-disconnected');
+  const statusLabel = isConnected ? 'BOT TERSAMBUNG' : (isWaiting ? 'MENUNGGU KODE' : 'BOT TERPUTUS');
+
+  let formattedBotNumber = 'Klik untuk pairing WA';
+  if (safeBot.botNumber) {
+    const cleanNum = String(safeBot.botNumber).split(':')[0].replace(/\D/g, '');
+    const localNum = cleanNum.startsWith('62') ? '0' + cleanNum.slice(2) : cleanNum;
+    if (localNum.length >= 8) {
+      formattedBotNumber = localNum.slice(0, 4) + '****' + localNum.slice(-4) + ' - Chika';
+    } else {
+      formattedBotNumber = localNum + ' - Chika';
+    }
+  }
+%>
 <!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title><%= typeof title !== 'undefined' ? title + ' - ' : '' %>Bot Bendahara & Jadwal</title>
-  <link rel="stylesheet" href="/css/style.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#02001A">
+  <title><%= typeof title !== 'undefined' ? title + ' - ' : '' %>Chika Bot Dashboard</title>
+  <link rel="stylesheet" href="/css/style.css?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🤖</text></svg>">
 </head>
 <body>
+  <!-- Mobile Topbar -->
+  <header class="mobile-topbar">
+    <div class="mobile-brand">
+      <div class="mobile-avatar">
+        <img src="/images/avatar.jpg" alt="Chika Bot" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+        <span class="mobile-avatar-fallback" aria-hidden="true">🤖</span>
+      </div>
+      <div class="mobile-brand-text">
+        <span class="mobile-brand-name">Chika Bot</span>
+        <span class="mobile-status <%= statusClass %>">
+          <span class="status-dot"></span>
+          <%= statusLabel %>
+        </span>
+      </div>
+    </div>
+    <button type="button" class="mobile-menu-btn" id="btnMobileMenu" aria-label="Buka menu navigasi" aria-expanded="false">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="3" y1="6" x2="21" y2="6"/>
+        <line x1="3" y1="12" x2="21" y2="12"/>
+        <line x1="3" y1="18" x2="21" y2="18"/>
+      </svg>
+    </button>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
+
   <div class="app-container">
-    <!-- Sidebar -->
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-icon">🤖</div>
-        <div>
-          <h2 class="brand-title">Bot Bendahara</h2>
-          <p class="brand-sub">Sekretaris & Pengingat</p>
+    <!-- Floating Glass Sidebar -->
+    <aside class="sidebar" id="appSidebar">
+      <div class="sidebar-top">
+        <button type="button" class="sidebar-close-btn" id="btnCloseSidebar" aria-label="Tutup menu">✕</button>
+        <div class="sidebar-avatar">
+          <img src="/images/avatar.jpg" alt="Chika Bot" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+          <span class="sidebar-avatar-fallback" aria-hidden="true">🤖</span>
         </div>
+
+        <button
+          type="button"
+          id="waStatusContainer"
+          data-status="<%= safeBot.status %>"
+          class="bot-status-trigger <%= statusClass %>"
+          onclick="openModal('modalPairing')"
+          title="Kelola koneksi & pairing WhatsApp"
+        >
+          <span class="bot-status-row">
+            <span class="status-dot"></span>
+            <span class="bot-status-text"><%= statusLabel %></span>
+          </span>
+          <span class="bot-status-sub"><%= formattedBotNumber %></span>
+        </button>
+
+        <% if (!isConnected) { %>
+          <button type="button" onclick="openModal('modalPairing')" class="sidebar-pair-btn">
+            🔗 Hubungkan / Pairing WA
+          </button>
+        <% } %>
+
+        <% if (safeBot.pairingCode) { %>
+          <div class="sidebar-pairing-pill" id="activePairingBox" data-created-at="<%= safeBot.pairingCodeCreatedAt || 0 %>">
+            <span class="sidebar-pairing-label">Kode: <strong><%= safeBot.pairingCode %></strong></span>
+            <span class="sidebar-pairing-timer" id="pairingTimerInfo"><span id="timerSeconds">60</span>d</span>
+          </div>
+        <% } %>
       </div>
 
       <ul class="nav-links">
         <li class="nav-item <%= currentPath === '/' ? 'active' : '' %>">
           <a href="/">
-            <span class="nav-icon">⚡</span>
-            <span>Dashboard</span>
-          </a>
-        </li>
-        <li class="nav-item <%= currentPath === '/members' ? 'active' : '' %>">
-          <a href="/members">
-            <span class="nav-icon">👥</span>
-            <span>Data Mahasiswa</span>
-          </a>
-        </li>
-        <li class="nav-item <%= currentPath === '/schedules' ? 'active' : '' %>">
-          <a href="/schedules">
-            <span class="nav-icon">📚</span>
-            <span>Jadwal Kuliah</span>
-          </a>
-        </li>
-        <li class="nav-item <%= currentPath === '/messages' ? 'active' : '' %>">
-          <a href="/messages">
-            <span class="nav-icon">💬</span>
-            <span>Pesan & Siaran</span>
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>
+            </span>
+            <span><%= currentPath === '/' ? 'DASHBOARD' : 'Dashboard' %></span>
           </a>
         </li>
         <li class="nav-item <%= currentPath === '/kas' ? 'active' : '' %>">
           <a href="/kas">
-            <span class="nav-icon">💰</span>
-            <span>Buku Kas</span>
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>
+            </span>
+            <span>Kas</span>
+          </a>
+        </li>
+        <li class="nav-item <%= currentPath === '/members' ? 'active' : '' %>">
+          <a href="/members">
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+            </span>
+            <span>Mahasiswa</span>
+          </a>
+        </li>
+        <li class="nav-item <%= currentPath === '/messages' ? 'active' : '' %>">
+          <a href="/messages">
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+            </span>
+            <span>Siaran</span>
           </a>
         </li>
         <li class="nav-item <%= currentPath === '/spin' ? 'active' : '' %>">
           <a href="/spin">
-            <span class="nav-icon">🎰</span>
-            <span>Acak Kelompok</span>
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><circle cx="12" cy="12" r="1"/><circle cx="8" cy="9.5" r="0.8"/><circle cx="16" cy="14.5" r="0.8"/></svg>
+            </span>
+            <span>Kelompok</span>
           </a>
         </li>
-        <li class="nav-item <%= currentPath === '/guide' ? 'active' : '' %>">
-          <a href="/guide">
-            <span class="nav-icon">📖</span>
-            <span>Panduan Penggunaan</span>
+        <li class="nav-item <%= currentPath === '/schedules' ? 'active' : '' %>">
+          <a href="/schedules">
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+            </span>
+            <span>Jadwal</span>
           </a>
         </li>
       </ul>
 
-      <div class="user-profile">
-        <div class="user-info">
-          <div class="user-avatar">
-            <%= (user && user.fullName) ? user.fullName.charAt(0).toUpperCase() : 'A' %>
-          </div>
-          <div class="user-meta">
-            <h4><%= (user && user.fullName) ? user.fullName : 'Admin' %></h4>
-            <p>@<%= (user && user.username) ? user.username : 'admin' %></p>
-          </div>
-        </div>
-        <a href="/logout" class="btn-logout" title="Keluar">⏻</a>
+      <div class="sidebar-footer">
+        <a href="/logout" class="sidebar-logout" title="Keluar dari dashboard">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+            <polyline points="16 17 21 12 16 7"/>
+            <line x1="21" y1="12" x2="9" y2="12"/>
+          </svg>
+          <span>LOG OUT</span>
+        </a>
       </div>
     </aside>
 

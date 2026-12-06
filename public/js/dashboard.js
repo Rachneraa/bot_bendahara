@@ -1,8 +1,34 @@
 // Dashboard interactions & live WhatsApp status polling
 
 document.addEventListener('DOMContentLoaded', () => {
+  // Mobile Sidebar Drawer
+  const sidebar = document.getElementById('appSidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  const btnMobileMenu = document.getElementById('btnMobileMenu');
+  const btnCloseSidebar = document.getElementById('btnCloseSidebar');
+
+  function setDrawerOpen(open) {
+    if (!sidebar || !backdrop) return;
+    sidebar.classList.toggle('is-open', open);
+    backdrop.classList.toggle('active', open);
+    document.body.classList.toggle('drawer-open', open);
+    if (btnMobileMenu) btnMobileMenu.setAttribute('aria-expanded', String(open));
+  }
+
+  if (btnMobileMenu) btnMobileMenu.addEventListener('click', () => setDrawerOpen(true));
+  if (btnCloseSidebar) btnCloseSidebar.addEventListener('click', () => setDrawerOpen(false));
+  if (backdrop) backdrop.addEventListener('click', () => setDrawerOpen(false));
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      setDrawerOpen(false);
+      document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active'));
+    }
+  });
+
   // Modal toggles
   window.openModal = function(id) {
+    setDrawerOpen(false);
     const el = document.getElementById(id);
     if (el) el.classList.add('active');
   };

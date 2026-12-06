@@ -36,6 +36,17 @@ export async function getRecentTransactions(limit = 10) {
   return rows;
 }
 
+export async function getRecentExpenses(limit = 5) {
+  const rows = await query(`
+    SELECT id, amount, description, created_at
+    FROM kas_transactions
+    WHERE type = 'keluar'
+    ORDER BY created_at DESC, id DESC
+    LIMIT ?
+  `, [limit]);
+  return rows;
+}
+
 export async function addTransaction({ type, amount, member_id = null, description, source = 'web_dashboard', created_by }) {
   const result = await query(`
     INSERT INTO kas_transactions (type, amount, member_id, description, source, created_by)
@@ -935,6 +946,7 @@ export async function correctMemberIuran({ member_id, new_amount, month = null, 
 export default {
   getSaldoSummary,
   getRecentTransactions,
+  getRecentExpenses,
   getLastExpense,
   addTransaction,
   getMembers,

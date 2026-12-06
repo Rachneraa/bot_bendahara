@@ -13,12 +13,69 @@ import { botState, requestPairingCodeManual, resetAuthSession, sendGroupNotifica
 
 const router = express.Router();
 
-// Middleware verifikasi session login
-export function requireAuth(req, res, next) {
-  if (req.session && req.session.user) {
-    return next();
+// Cache ringan untuk status bridge agar navigasi antar tab tetap cepat
+let bridgeStatusCache = { data: null, fetchedAt: 0 };
+
+async function resolveBotState(forceRefresh = false) {
+  const isBridge = bridgeService.isBridgeMode();
+  if (!isBridge) {
+    return {
+      isBridge: false,
+      botState: {
+        status: botState.status,
+        pairingCode: botState.pairingCode,
+        pairingCodeCreatedAt: botState.pairingCodeCreatedAt,
+        botNumber: botState.botNumber,
+        qr: botState.qr,
+        lastError: botState.lastError
+      }
+    };
   }
-  return res.redirect('/login');
+
+  const now = Date.now();
+  if (!forceRefresh && bridgeStatusCache.data && (now - bridgeStatusCache.fetchedAt) < 10000) {
+    return { isBridge: true, botState: bridgeStatusCache.data };
+  }
+
+  try {
+    const remote = await Promise.race([
+      bridgeService.callRemoteBot('/api/bridge/status'),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Bridge timeout')), 2500))
+    ]);
+    const data = { ...remote, isRemote: true };
+    bridgeStatusCache = { data, fetchedAt: now };
+    return { isBridge: true, botState: data };
+  } catch (e) {
+    return {
+      isBridge: true,
+      botState: {
+        status: 'disconnected',
+        pairingCode: null,
+        botNumber: null,
+        lastError: 'Gagal terhubung ke bot server: ' + e.message,
+        isRemote: true
+      }
+    };
+  }
+}
+
+// Middleware verifikasi session login + injeksi state sidebar global
+export async function requireAuth(req, res, next) {
+  if (!req.session || !req.session.user) {
+    return res.redirect('/login');
+  }
+  res.locals.user = req.session.user;
+  if (req.method === 'GET' && !req.path.startsWith('/api/')) {
+    try {
+      const resolved = await resolveBotState(req.path === '/');
+      res.locals.botState = resolved.botState;
+      res.locals.isBridge = resolved.isBridge;
+    } catch (_) {
+      res.locals.botState = { status: 'disconnected', pairingCode: null, botNumber: null };
+      res.locals.isBridge = bridgeService.isBridgeMode();
+    }
+  }
+  return next();
 }
 
 // Endpoint Health Check (untuk keep-alive cron & self-healing otomatis)
@@ -159,30 +216,47 @@ router.get('/logout', (req, res) => {
 // -------------------------------------------------------------
 router.get('/', requireAuth, async (req, res) => {
   try {
-    const saldoSummary = await kasService.getSaldoSummary();
     const todayDay = formatter.getIndonesianDayName();
-    const todaySchedules = await jadwalService.getTodaySchedules(todayDay);
-    const members = await kasService.getMembers(true);
-    const activePeriod = await kasService.getActiveKasPeriod();
-    const monthlyStatus = await kasService.getMonthlyStatus(activePeriod.month, activePeriod.year);
-    const targetGroup = await messageService.getSetting('target_group_jid');
-    const testGroup = await messageService.getSetting('test_group_jid');
+    const [
+      saldoSummary,
+      todaySchedules,
+      weeklySchedules,
+      recentExpenses,
+      members,
+      activePeriod,
+      targetGroup,
+      testGroup,
+      cachedGroupName
+    ] = await Promise.all([
+      kasService.getSaldoSummary(),
+      jadwalService.getTodaySchedules(todayDay),
+      jadwalService.getAllSchedules(true),
+      kasService.getRecentExpenses(5),
+      kasService.getMembers(true),
+      kasService.getActiveKasPeriod(),
+      messageService.getSetting('target_group_jid'),
+      messageService.getSetting('test_group_jid'),
+      messageService.getSetting('target_group_name', '')
+    ]);
 
-    let currentBotState = botState;
-    const isBridge = bridgeService.isBridgeMode();
-    if (isBridge) {
+    const monthlyStatus = await kasService.getMonthlyStatus(activePeriod.month, activePeriod.year);
+    const currentBotState = res.locals.botState || botState;
+    const isBridge = Boolean(res.locals.isBridge);
+
+    // Ambil nama grup utama dari socket WA jika tersedia, lalu cache di settings
+    let targetGroupName = cachedGroupName || currentBotState.targetGroupName || '';
+    if (!isBridge && targetGroup && botState.socket && isSocketOpen(botState.socket)) {
       try {
-        const remote = await bridgeService.callRemoteBot('/api/bridge/status');
-        currentBotState = { ...remote, isRemote: true };
-      } catch (e) {
-        currentBotState = {
-          status: 'disconnected',
-          pairingCode: null,
-          botNumber: null,
-          lastError: 'Gagal terhubung ke bot server: ' + e.message,
-          isRemote: true
-        };
-      }
+        const meta = await botState.socket.groupMetadata(targetGroup);
+        if (meta && meta.subject) {
+          targetGroupName = meta.subject;
+          if (meta.subject !== cachedGroupName) {
+            await messageService.setSetting('target_group_name', meta.subject);
+          }
+        }
+      } catch (_) {}
+    } else if (isBridge && currentBotState.targetGroupName && currentBotState.targetGroupName !== cachedGroupName) {
+      messageService.setSetting('target_group_name', currentBotState.targetGroupName).catch(() => {});
     }
 
     res.render('dashboard', {
@@ -192,10 +266,13 @@ router.get('/', requireAuth, async (req, res) => {
       saldoSummary,
       todayDay,
       todaySchedules,
+      weeklySchedules,
+      recentExpenses,
       totalMembers: members.length,
       monthlyStatus,
       activePeriod,
       targetGroup,
+      targetGroupName,
       testGroup,
       formatter
     });
