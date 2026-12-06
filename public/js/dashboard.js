@@ -98,7 +98,7 @@ document.addEventListener('DOMContentLoaded', () => {
               if (timeLeft <= 0) {
                 clearInterval(window._pairingModalInterval);
                 const info = document.getElementById('modalCountdown');
-                if (info) info.innerHTML = '<span style="color: var(--accent-rose); font-weight: 700;">⚠️ Kode telah kadaluarsa! Klik tombol Dapatkan Pairing Code lagi.</span>';
+                if (info) info.innerHTML = '<span style="color: var(--accent-rose); font-weight: 700;"><svg class="ic"><use href="#ic-alert"/></svg> Kode telah kadaluarsa! Klik tombol Dapatkan Pairing Code lagi.</span>';
               }
             }, 1000);
           }
@@ -146,7 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (countdownEl) countdownEl.innerText = remaining;
 
       if (remaining <= 0 && timerInfoEl) {
-        timerInfoEl.innerHTML = `<span style="color: var(--accent-rose); font-weight: 600;">⚠️ Kode pairing ini telah kadaluarsa! Klik <strong>Minta Kode Baru</strong> untuk mendapatkan kode baru.</span>`;
+        timerInfoEl.innerHTML = `<span style="color: var(--accent-rose); font-weight: 600;"><svg class="ic"><use href="#ic-alert"/></svg> Kode pairing ini telah kadaluarsa! Klik <strong>Minta Kode Baru</strong> untuk mendapatkan kode baru.</span>`;
       }
     };
 

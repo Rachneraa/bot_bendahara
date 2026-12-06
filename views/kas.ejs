@@ -2,20 +2,32 @@
 
 <!-- Notifikasi Status -->
 <% if (typeof bulkStatus !== 'undefined' && bulkStatus === 'success') { %>
-  <div class="glass-card" style="border-left: 4px solid var(--accent-emerald); background: rgba(16, 185, 129, 0.1); margin-bottom: 24px; padding: 16px 20px;">
-    <h4 style="color: var(--accent-emerald); margin: 0 0 6px 0; font-size: 1rem;">
-      🎉 Berhasil Mencatat <%= bulkCount %> Transaksi Kas Masuk Sekaligus!
-    </h4>
-    <p style="color: var(--text-muted); margin: 0; font-size: 0.88rem;">
-      Total dana kas masuk yang ditambahkan: <strong><%= formatter.formatRupiah(bulkTotal) %></strong>. Saldo kelas telah diperbarui.
-    </p>
+  <div class="alert alert-success" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-check-circle"/></svg>
+    <span>Berhasil mencatat <strong><%= bulkCount %> transaksi kas masuk</strong> (Total: <strong><%= formatter.formatRupiah(bulkTotal) %></strong>). Saldo kelas telah diperbarui.</span>
   </div>
 <% } %>
 
-<!-- Ringkasan Saldo -->
+<% if (typeof adjustMsg !== 'undefined' && adjustMsg) { %>
+  <div class="alert alert-success" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-check-circle"/></svg>
+    <span><%= adjustMsg %></span>
+  </div>
+<% } %>
+
+<% if (typeof errorMsg !== 'undefined' && errorMsg) { %>
+  <div class="alert alert-danger" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-alert"/></svg>
+    <span><%= errorMsg %></span>
+  </div>
+<% } %>
+
+<!-- Ringkasan Saldo (Bagian Atas) -->
 <div class="stats-grid">
   <div class="stat-card">
-    <div class="stat-icon" style="color: var(--accent-emerald);">💎</div>
+    <div class="stat-icon" style="color: var(--accent-emerald);">
+      <svg class="ic"><use href="#ic-gem"/></svg>
+    </div>
     <div class="stat-info">
       <p>Sisa Saldo Kas</p>
       <h3 style="color: var(--accent-emerald);"><%= formatter.formatRupiah(saldoSummary.saldo) %></h3>
@@ -23,7 +35,9 @@
   </div>
 
   <div class="stat-card">
-    <div class="stat-icon" style="color: var(--accent-cyan);">📥</div>
+    <div class="stat-icon" style="color: var(--accent-cyan);">
+      <svg class="ic"><use href="#ic-arrow-down"/></svg>
+    </div>
     <div class="stat-info">
       <p>Total Pemasukan</p>
       <h3><%= formatter.formatRupiah(saldoSummary.totalMasuk) %></h3>
@@ -31,7 +45,9 @@
   </div>
 
   <div class="stat-card">
-    <div class="stat-icon" style="color: var(--accent-rose);">📤</div>
+    <div class="stat-icon" style="color: var(--accent-rose);">
+      <svg class="ic"><use href="#ic-arrow-up"/></svg>
+    </div>
     <div class="stat-info">
       <p>Total Pengeluaran</p>
       <h3><%= formatter.formatRupiah(saldoSummary.totalKeluar) %></h3>
@@ -39,25 +55,171 @@
   </div>
 </div>
 
-<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 16px;">
+<!-- Filter Bar Tahun Ajaran & Bulan / Tahun -->
+<form class="kas-filter-bar" id="kasFilterForm" method="GET" action="/kas">
+  <div class="kas-filter-item">
+    <label for="filterSemester" class="kas-filter-label">Tahun Ajaran</label>
+    <select id="filterSemester" name="semester" class="kas-select" onchange="onSemesterChange(this.value)">
+      <% (typeof semesters !== 'undefined' ? semesters : []).forEach(s => { %>
+        <option value="<%= s.semesterNumber %>" <%= selectedSemester === s.semesterNumber ? 'selected' : '' %>>
+          SEMESTER <%= s.semesterNumber %> (<%= s.academicYear %>)
+        </option>
+      <% }) %>
+    </select>
+  </div>
+
+  <div class="kas-filter-item">
+    <label for="filterMonthYear" class="kas-filter-label">Bulan / Tahun</label>
+    <select id="filterMonthYear" class="kas-select" onchange="onMonthYearChange(this.value)">
+      <% (typeof currentSemesterInfo !== 'undefined' && currentSemesterInfo.months ? currentSemesterInfo.months : []).forEach(m => { %>
+        <option value="<%= m.month %>-<%= m.year %>" <%= (selectedMonth === m.month && selectedYear === m.year) ? 'selected' : '' %>>
+          <%= m.monthName %> / <%= m.year %>
+        </option>
+      <% }) %>
+    </select>
+  </div>
+</form>
+
+<!-- Header Daftar Mahasiswa + Ringkasan + Cari -->
+<div class="kas-section-header">
   <div>
-    <h2 style="font-size: 1.2rem; font-weight: 700; margin: 0;">Riwayat Mutasi Kas Terakhir</h2>
-    <p style="font-size: 0.85rem; color: var(--text-muted); margin: 4px 0 0 0;">
+    <h2 class="kas-section-title">Daftar Mahasiswa (Iuran Bulan <%= selectedMonthName %> <%= selectedYear %>)</h2>
+    <p class="kas-section-sub">
+      Total: <%= monthlyStatus.totalMembers %> mahasiswa aktif • Target Kas: <%= formatter.formatRupiah(monthlyStatus.target) %> / bulan
+    </p>
+  </div>
+
+  <div class="kas-section-tools">
+    <div class="kas-status-summary">
+      <strong style="color: #4ade80;"><%= monthlyStatus.totalPaid %> Lunas</strong>
+      <span>•</span>
+      <% if (monthlyStatus.totalPartial > 0) { %>
+        <strong style="color: #fbbf24;"><%= monthlyStatus.totalPartial %> Cicil</strong>
+        <span>•</span>
+      <% } %>
+      <strong style="color: #f87171;"><%= monthlyStatus.totalUnpaid %> Belum</strong>
+    </div>
+    <div style="position: relative; display: inline-flex; align-items: center;">
+      <svg class="ic" style="position: absolute; left: 11px; color: var(--text-dim); pointer-events: none;"><use href="#ic-search"/></svg>
+      <input
+        type="text"
+        id="kasStudentSearch"
+        class="kas-search-input"
+        style="padding-left: 32px;"
+        oninput="filterKasStudents(this.value)"
+        placeholder="Cari nama / NIM..."
+        aria-label="Cari mahasiswa"
+      >
+    </div>
+  </div>
+</div>
+
+<!-- Tabel Daftar Mahasiswa Iuran -->
+<div class="glass-card" style="padding: 14px 20px;">
+  <div class="table-responsive">
+    <table class="kas-table">
+      <thead>
+        <tr>
+          <th style="width: 56px;">NO</th>
+          <th>NAMA</th>
+          <th>NIM</th>
+          <th>STATUS</th>
+          <th style="text-align: right;">AKSI</th>
+        </tr>
+      </thead>
+      <tbody id="kasStudentTableBody">
+        <% const studentRows = (monthlyStatus && Array.isArray(monthlyStatus.all)) ? monthlyStatus.all : []; %>
+        <% if (studentRows.length === 0) { %>
+          <tr>
+            <td colspan="5" style="text-align: center; padding: 36px; color: var(--text-dim);">
+              Belum ada data mahasiswa aktif.
+            </td>
+          </tr>
+        <% } else { %>
+          <% studentRows.forEach((m, idx) => {
+               const isLunas = m.status === 'lunas';
+               const isCicil = m.status === 'cicil';
+          %>
+            <tr class="kas-student-row" data-search="<%= (m.name + ' ' + (m.nim || '')).toLowerCase() %>">
+              <td><%= idx + 1 %></td>
+              <td>
+                <strong style="color: #fff;"><%= m.name %></strong>
+                <% if (isLunas && m.credit > 0) { %>
+                  <div style="font-size: 0.74rem; color: #4ade80; margin-top: 2px;">
+                    <svg class="ic"><use href="#ic-corner-right"/></svg> +<%= formatter.formatRupiah(m.credit) %> rollover ke bulan depan
+                  </div>
+                <% } else if (isCicil) { %>
+                  <div style="font-size: 0.74rem; color: #fbbf24; margin-top: 2px;">
+                    Terbayar <%= formatter.formatRupiah(m.allocated) %> / <%= formatter.formatRupiah(monthlyStatus.target) %>
+                  </div>
+                <% } %>
+              </td>
+              <td><%= m.nim || '-' %></td>
+              <td>
+                <% if (isLunas) { %>
+                  <span class="kas-status-pill is-paid"><svg class="ic"><use href="#ic-check"/></svg> Lunas</span>
+                <% } else if (isCicil) { %>
+                  <span class="kas-status-pill is-partial"><svg class="ic"><use href="#ic-clock"/></svg> Cicil</span>
+                <% } else { %>
+                  <span class="kas-status-pill is-unpaid"><svg class="ic"><use href="#ic-x"/></svg> Belum Bayar</span>
+                <% } %>
+              </td>
+              <td style="text-align: right;">
+                <div class="kas-action-group">
+                  <button
+                    type="button"
+                    class="btn-kas-add"
+                    data-id="<%= m.id %>"
+                    data-name="<%= m.name %>"
+                    data-paid="<%= m.paidThisMonth || 0 %>"
+                    data-remaining="<%= m.remaining || monthlyStatus.target %>"
+                    data-action="add"
+                    onclick="openQuickKasAction(this)"
+                  >
+                    <svg class="ic"><use href="#ic-plus"/></svg> Tambah
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-kas-sub"
+                    data-id="<%= m.id %>"
+                    data-name="<%= m.name %>"
+                    data-paid="<%= m.paidThisMonth || 0 %>"
+                    data-remaining="<%= m.remaining || monthlyStatus.target %>"
+                    data-action="sub"
+                    onclick="openQuickKasAction(this)"
+                  >
+                    <svg class="ic"><use href="#ic-minus"/></svg> Kurang
+                  </button>
+                </div>
+              </td>
+            </tr>
+          <% }) %>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Bagian Riwayat Mutasi Kas & Tombol Pengeluaran / Pemasukan -->
+<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 8px;">
+  <div>
+    <h2 class="kas-section-title">Riwayat Mutasi Kas Terakhir</h2>
+    <p class="kas-section-sub">
       Menampilkan transaksi yang dicatat via Bot WhatsApp maupun Web Dashboard.
     </p>
   </div>
   <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-    <button onclick="openModal('modalBulkAddKas')" class="btn btn-secondary" style="border: 1px solid var(--accent-primary); color: #c7d2fe; display: inline-flex; align-items: center; gap: 6px;">
-      📥 Input Kas Massal
+    <button onclick="openModal('modalBulkAddKas')" class="btn btn-secondary" style="border: 1px solid rgba(157, 113, 232, 0.55); color: #e9d5ff; display: inline-flex; align-items: center; gap: 6px;">
+      <svg class="ic"><use href="#ic-arrow-down"/></svg> Input Kas Massal
     </button>
     <button onclick="openModal('modalAddKas')" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 6px;">
-      ➕ Catat Transaksi Satuan
+      <svg class="ic"><use href="#ic-plus"/></svg> Catat Transaksi Satuan
     </button>
   </div>
 </div>
 
-<!-- Tabel Transaksi -->
-<div class="glass-card">
+<!-- Tabel Riwayat Mutasi -->
+<div class="glass-card" style="padding: 16px 20px;">
   <div class="table-responsive">
     <table>
       <thead>
@@ -85,25 +247,26 @@
             </td>
             <td>
               <% if (t.type === 'masuk') { %>
-                <span class="badge badge-connected">🟢 Pemasukan</span>
+                <span class="badge badge-connected"><span class="status-dot"></span> Pemasukan</span>
               <% } else { %>
-                <span class="badge badge-disconnected">🔴 Pengeluaran</span>
+                <span class="badge badge-disconnected"><span class="status-dot"></span> Pengeluaran</span>
               <% } %>
             </td>
             <td>
-              <strong style="color: <%= t.type === 'masuk' ? '#34d399' : '#fb7185' %>; font-size: 0.95rem;">
+              <strong style="color: <%= t.type === 'masuk' ? '#4ade80' : '#f87171' %>; font-size: 0.95rem;">
                 <%= t.type === 'masuk' ? '+' : '-' %> <%= formatter.formatRupiah(t.amount) %>
               </strong>
             </td>
             <td>
               <strong style="color: #fff;"><%= t.description %></strong>
               <% if (t.member_name) { %>
-                <br><span style="font-size: 0.78rem; color: var(--accent-primary);">👤 <%= t.member_name %></span>
+                <br><span style="font-size: 0.78rem; color: var(--accent-light);"><svg class="ic"><use href="#ic-user"/></svg> <%= t.member_name %></span>
               <% } %>
             </td>
             <td>
               <span class="badge" style="background: rgba(255, 255, 255, 0.05); color: var(--text-muted);">
-                <%= t.source === 'bot_wa' ? '🤖 WhatsApp' : '🌐 Web' %>
+                <svg class="ic"><use href="#ic-<%= t.source === 'bot_wa' ? 'bot' : 'globe' %>"/></svg>
+                <%= t.source === 'bot_wa' ? 'WhatsApp' : 'Web' %>
               </span>
             </td>
             <td><%= t.created_by %></td>
@@ -114,19 +277,54 @@
   </div>
 </div>
 
+<!-- Modal Aksi Cepat Tambah / Kurang Iuran Mahasiswa -->
+<div class="modal-overlay" id="modalQuickKasAction">
+  <div class="modal-content" style="max-width: 440px;">
+    <div class="card-header">
+      <h3 class="card-title" id="quickKasModalTitle">Sesuaikan Iuran Mahasiswa</h3>
+      <button type="button" onclick="closeModal('modalQuickKasAction')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
+    <form action="/kas/member-adjust" method="POST">
+      <input type="hidden" name="member_id" id="quickMemberId">
+      <input type="hidden" name="action" id="quickKasAction">
+      <input type="hidden" name="semester" value="<%= selectedSemester %>">
+      <input type="hidden" name="month" value="<%= selectedMonth %>">
+      <input type="hidden" name="year" value="<%= selectedYear %>">
+
+      <div style="padding: 12px 14px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border-soft); margin-bottom: 16px;">
+        <div style="font-size: 0.88rem; font-weight: 700; color: #fff;" id="quickMemberName">-</div>
+        <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 3px;">
+          Periode: <strong><%= selectedMonthName %> <%= selectedYear %></strong> • Dibayar bulan ini: <strong id="quickMemberPaid">Rp 0</strong>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="quickKasAmount" id="quickKasAmountLabel">Nominal (Rp)</label>
+        <input type="number" id="quickKasAmount" name="amount" min="500" step="500" value="10000" required>
+        <small id="quickKasHint" style="color: var(--text-dim); margin-top: 4px;"></small>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" onclick="closeModal('modalQuickKasAction')" class="btn btn-secondary">Batal</button>
+        <button type="submit" class="btn btn-primary" id="quickKasSubmitBtn">Simpan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- Modal Tambah Transaksi Satuan -->
 <div class="modal-overlay" id="modalAddKas">
   <div class="modal-content">
     <div class="card-header">
       <h3 class="card-title">Catat Transaksi Kas Baru</h3>
-      <button onclick="closeModal('modalAddKas')" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+      <button type="button" onclick="closeModal('modalAddKas')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
     <form action="/kas/add" method="POST">
       <div class="form-group">
         <label for="kasType">Jenis Mutasi</label>
         <select id="kasType" name="type" required>
-          <option value="masuk">🟢 Pemasukan (Kas Masuk)</option>
-          <option value="keluar">🔴 Pengeluaran (Kas Keluar)</option>
+          <option value="masuk">Pemasukan (Kas Masuk)</option>
+          <option value="keluar">Pengeluaran (Kas Keluar)</option>
         </select>
       </div>
 
@@ -163,21 +361,21 @@
   <div class="modal-content" style="max-width: 650px;">
     <div class="card-header">
       <div>
-        <h3 class="card-title">📥 Input Kas Masuk Sekaligus</h3>
+        <h3 class="card-title"><svg class="ic"><use href="#ic-arrow-down"/></svg> Input Kas Masuk Sekaligus</h3>
         <p style="font-size: 0.82rem; color: var(--text-muted); margin: 4px 0 0 0;">
           Tandai pembayaran banyak mahasiswa sekaligus atau paste daftar catatan kas.
         </p>
       </div>
-      <button onclick="closeModal('modalBulkAddKas')" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+      <button type="button" onclick="closeModal('modalBulkAddKas')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
 
     <!-- Tab Switcher -->
-    <div style="display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px;">
+    <div style="display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid var(--border-soft); padding-bottom: 12px;">
       <button type="button" id="tabBtnChecklist" onclick="switchBulkTab('checklist')" class="btn btn-primary btn-sm" style="flex: 1;">
-        📋 Mode 1: Centang Mahasiswa
+        <svg class="ic"><use href="#ic-list"/></svg> Mode 1: Centang Mahasiswa
       </button>
       <button type="button" id="tabBtnText" onclick="switchBulkTab('text')" class="btn btn-secondary btn-sm" style="flex: 1;">
-        ✍️ Mode 2: Copas Teks Banyak
+        <svg class="ic"><use href="#ic-file-text"/></svg> Mode 2: Copas Teks Banyak
       </button>
     </div>
 
@@ -190,17 +388,17 @@
           <label for="bulkMonth">Bulan Iuran</label>
           <select id="bulkMonth" name="month" onchange="syncBulkYear(this)" style="padding: 9px 12px;">
             <% (typeof monthsList !== 'undefined' ? monthsList : []).forEach(m => { 
-                 const isSel = (typeof activeMonth !== 'undefined' ? activeMonth : (new Date().getMonth() + 1)) === m.month && (typeof activeYear !== 'undefined' ? activeYear : new Date().getFullYear()) === m.year;
+                 const isSel = selectedMonth === m.month && selectedYear === m.year;
             %>
               <option value="<%= m.month %>" data-year="<%= m.year %>" <%= isSel ? 'selected' : '' %>>
-                <%= m.label %> <%= isSel ? '⭐ (Bulan Aktif)' : '' %>
+                <%= m.label %> <%= isSel ? '(Dipilih)' : '' %>
               </option>
             <% }) %>
           </select>
         </div>
         <div class="form-group" style="margin-bottom: 0;">
           <label for="bulkYear">Tahun</label>
-          <input type="number" id="bulkYear" name="year" value="<%= typeof activeYear !== 'undefined' ? activeYear : new Date().getFullYear() %>" required>
+          <input type="number" id="bulkYear" name="year" value="<%= selectedYear %>" required>
         </div>
       </div>
 
@@ -214,38 +412,39 @@
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
           <div style="display: flex; gap: 6px; flex-wrap: wrap;">
             <button type="button" onclick="setAllCheckboxes(true)" class="btn btn-secondary btn-sm" style="padding: 4px 8px; font-size: 0.78rem;">
-              ☑️ Centang Semua
+              <svg class="ic"><use href="#ic-check-circle"/></svg> Centang Semua
             </button>
-            <button type="button" onclick="selectUnpaidOnly()" class="btn btn-secondary btn-sm" style="padding: 4px 8px; font-size: 0.78rem; color: #34d399; border-color: rgba(52, 211, 153, 0.4);">
-              🟩 Yang Belum Lunas Saja
+            <button type="button" onclick="selectUnpaidOnly()" class="btn btn-secondary btn-sm" style="padding: 4px 8px; font-size: 0.78rem; color: #4ade80; border-color: rgba(74, 222, 128, 0.4);">
+              <svg class="ic"><use href="#ic-check"/></svg> Belum Lunas Saja
             </button>
             <button type="button" onclick="setAllCheckboxes(false)" class="btn btn-secondary btn-sm" style="padding: 4px 8px; font-size: 0.78rem;">
-              ⬜ Kosongkan
+              <svg class="ic"><use href="#ic-x-circle"/></svg> Kosongkan
             </button>
           </div>
-          <span id="selectedCountBadge" style="font-size: 0.8rem; color: var(--accent-primary); font-weight: 600;">
+          <span id="selectedCountBadge" style="font-size: 0.8rem; color: var(--accent-light); font-weight: 600;">
             0 mahasiswa dipilih
           </span>
         </div>
 
-        <!-- Filter Nama Cepat -->
-        <input type="text" id="filterMemberInput" oninput="filterMemberList(this.value)" placeholder="🔍 Ketik untuk mencari nama..." style="margin-bottom: 10px; font-size: 0.84rem; padding: 8px 12px;">
+        <div style="position: relative; margin-bottom: 10px;">
+          <svg class="ic" style="position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text-dim); pointer-events: none;"><use href="#ic-search"/></svg>
+          <input type="text" id="filterMemberInput" oninput="filterMemberList(this.value)" placeholder="Ketik untuk mencari nama..." style="font-size: 0.84rem; padding: 8px 12px 8px 32px;">
+        </div>
 
-        <!-- Container Daftar Mahasiswa -->
-        <div id="memberChecklistContainer" style="max-height: 220px; overflow-y: auto; background: rgba(0, 0, 0, 0.25); border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 12px;">
-          <% if (typeof monthlyStatus !== 'undefined' && monthlyStatus.all && monthlyStatus.all.length > 0) { %>
-            <% monthlyStatus.all.forEach(m => { %>
+        <div id="memberChecklistContainer" style="max-height: 220px; overflow-y: auto; background: rgba(0, 0, 0, 0.25); border: 1px solid var(--border-soft); border-radius: 8px; padding: 8px 12px;">
+          <% if (studentRows.length > 0) { %>
+            <% studentRows.forEach(m => { %>
               <label class="member-check-row" data-name="<%= m.name.toLowerCase() %>" data-paid="<%= m.is_paid %>" style="display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: 6px; margin-bottom: 4px; cursor: pointer; transition: background 0.15s ease;">
                 <div style="display: flex; align-items: center; gap: 10px;">
                   <input type="checkbox" name="member_ids" value="<%= m.id %>" class="member-checkbox" onchange="updateSelectedCount()" style="width: auto; cursor: pointer;">
-                  <span style="font-size: 0.88rem; color: var(--text-color);"><%= m.name %></span>
+                  <span style="font-size: 0.88rem;"><%= m.name %></span>
                 </div>
                 <% if (m.is_paid) { %>
-                  <span class="badge badge-connected" style="font-size: 0.72rem; padding: 2px 8px;">✅ Lunas</span>
+                  <span class="badge badge-connected" style="font-size: 0.72rem; padding: 2px 8px;"><svg class="ic"><use href="#ic-check"/></svg> Lunas</span>
                 <% } else if (m.status === 'cicil') { %>
-                  <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #fbbf24; font-size: 0.72rem; padding: 2px 8px;">Cicil</span>
+                  <span class="badge badge-waiting" style="font-size: 0.72rem; padding: 2px 8px;"><svg class="ic"><use href="#ic-clock"/></svg> Cicil</span>
                 <% } else { %>
-                  <span class="badge badge-disconnected" style="font-size: 0.72rem; padding: 2px 8px;">Belum</span>
+                  <span class="badge badge-disconnected" style="font-size: 0.72rem; padding: 2px 8px;"><svg class="ic"><use href="#ic-x"/></svg> Belum</span>
                 <% } %>
               </label>
             <% }) %>
@@ -268,17 +467,17 @@
           <label for="bulkKasText">Salin & Tempel Daftar Kas Masuk (1 Baris per Pembayaran)</label>
           <textarea id="bulkKasText" name="bulk_text" rows="8" placeholder="Contoh format:&#10;- 10000 Rouf kholik&#10;- 10k Budi&#10;- 20000 Siti&#10;Donasi alumni 50000" style="font-family: inherit; font-size: 0.86rem; line-height: 1.5;"></textarea>
           <small style="color: var(--text-dim); display: block; margin-top: 6px; line-height: 1.4;">
-            💡 <strong>Sistem Cerdas:</strong> Mendukung tanda strip <code>-</code> atau nomor baris. Potongan nama/typo (misal: <code>rof</code>) otomatis dicocokkan ke nama mahasiswa. Catatan tanpa nama mahasiswa (misal: donasi) otomatis dicatat sebagai kas masuk umum.
+            <svg class="ic"><use href="#ic-info"/></svg> <strong>Sistem Cerdas:</strong> Mendukung tanda strip <code>-</code> atau nomor baris. Potongan nama/typo otomatis dicocokkan ke nama mahasiswa.
           </small>
         </div>
       </div>
 
       <!-- Checkbox Kirim Notifikasi WhatsApp -->
-      <div style="margin-top: 16px; padding: 12px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-color); border-radius: 8px;">
+      <div style="margin-top: 16px; padding: 12px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-soft); border-radius: 8px;">
         <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
           <input type="checkbox" id="sendWaCheck" name="send_wa" value="1" checked style="width: auto; cursor: pointer;">
-          <label for="sendWaCheck" style="margin: 0; font-size: 0.88rem; font-weight: 600; cursor: pointer; color: var(--accent-emerald);">
-            📢 Kirim pengumuman laporan kas ini ke WhatsApp
+          <label for="sendWaCheck" style="margin: 0; font-size: 0.88rem; font-weight: 600; cursor: pointer; color: #4ade80;">
+            <svg class="ic"><use href="#ic-megaphone"/></svg> Kirim pengumuman laporan kas ini ke WhatsApp
           </label>
         </div>
         <div style="display: flex; align-items: center; gap: 10px; padding-left: 26px;">
@@ -301,6 +500,70 @@
 </div>
 
 <script>
+  const SEMESTERS_DATA = <%- JSON.stringify((typeof semesters !== 'undefined' ? semesters : []).map(s => ({ semesterNumber: s.semesterNumber, firstMonth: s.months[0].month, firstYear: s.months[0].year }))) %>;
+
+  function onSemesterChange(semNum) {
+    const sem = SEMESTERS_DATA.find(s => String(s.semesterNumber) === String(semNum));
+    if (sem) {
+      window.location.href = '/kas?semester=' + encodeURIComponent(sem.semesterNumber) + '&month=' + encodeURIComponent(sem.firstMonth) + '&year=' + encodeURIComponent(sem.firstYear);
+    }
+  }
+
+  function onMonthYearChange(val) {
+    const [m, y] = String(val || '').split('-');
+    const sem = document.getElementById('filterSemester').value;
+    if (m && y) {
+      window.location.href = '/kas?semester=' + encodeURIComponent(sem) + '&month=' + encodeURIComponent(m) + '&year=' + encodeURIComponent(y);
+    }
+  }
+
+  function filterKasStudents(query) {
+    const q = (query || '').toLowerCase().trim();
+    document.querySelectorAll('.kas-student-row').forEach(row => {
+      const text = row.getAttribute('data-search') || '';
+      row.style.display = (!q || text.includes(q)) ? '' : 'none';
+    });
+  }
+
+  function openQuickKasAction(btn) {
+    const id = btn.getAttribute('data-id');
+    const name = btn.getAttribute('data-name');
+    const paid = parseInt(btn.getAttribute('data-paid') || '0', 10);
+    const remaining = parseInt(btn.getAttribute('data-remaining') || '10000', 10);
+    const action = btn.getAttribute('data-action');
+
+    document.getElementById('quickMemberId').value = id;
+    document.getElementById('quickKasAction').value = action;
+    document.getElementById('quickMemberName').textContent = name;
+    document.getElementById('quickMemberPaid').textContent = 'Rp ' + paid.toLocaleString('id-ID');
+
+    const titleEl = document.getElementById('quickKasModalTitle');
+    const labelEl = document.getElementById('quickKasAmountLabel');
+    const amountEl = document.getElementById('quickKasAmount');
+    const hintEl = document.getElementById('quickKasHint');
+    const submitBtn = document.getElementById('quickKasSubmitBtn');
+
+    if (action === 'sub') {
+      titleEl.innerHTML = '<svg class="ic"><use href="#ic-minus"/></svg> Kurangi Iuran Mahasiswa';
+      labelEl.textContent = 'Nominal Pengurangan (Rp)';
+      amountEl.value = paid > 0 ? Math.min(paid, 10000) : 10000;
+      hintEl.textContent = paid > 0
+        ? 'Nominal akan dikurangkan dari pembayaran bulan ini (maksimal Rp ' + paid.toLocaleString('id-ID') + ').'
+        : 'Belum ada pembayaran tercatat langsung di bulan ini.';
+      submitBtn.className = 'btn btn-danger';
+      submitBtn.textContent = 'Kurangi Iuran';
+    } else {
+      titleEl.innerHTML = '<svg class="ic"><use href="#ic-plus"/></svg> Tambah Iuran Mahasiswa';
+      labelEl.textContent = 'Nominal Tambahan (Rp)';
+      amountEl.value = remaining > 0 ? remaining : 10000;
+      hintEl.textContent = 'Kelebihan bayar otomatis masuk sebagai saldo kredit bulan berikutnya.';
+      submitBtn.className = 'btn btn-success';
+      submitBtn.textContent = 'Tambah Iuran';
+    }
+
+    openModal('modalQuickKasAction');
+  }
+
   function syncBulkYear(sel) {
     const opt = sel.options[sel.selectedIndex];
     if (opt && opt.dataset.year) {
@@ -331,8 +594,7 @@
   }
 
   function setAllCheckboxes(checked) {
-    const rows = document.querySelectorAll('.member-check-row');
-    rows.forEach(r => {
+    document.querySelectorAll('.member-check-row').forEach(r => {
       if (r.style.display !== 'none') {
         const cb = r.querySelector('.member-checkbox');
         if (cb) cb.checked = checked;
@@ -342,13 +604,10 @@
   }
 
   function selectUnpaidOnly() {
-    const rows = document.querySelectorAll('.member-check-row');
-    rows.forEach(r => {
+    document.querySelectorAll('.member-check-row').forEach(r => {
       const isPaid = r.getAttribute('data-paid') === '1';
       const cb = r.querySelector('.member-checkbox');
-      if (cb) {
-        cb.checked = !isPaid;
-      }
+      if (cb) cb.checked = !isPaid;
     });
     updateSelectedCount();
   }
@@ -356,25 +615,17 @@
   function updateSelectedCount() {
     const cbs = document.querySelectorAll('.member-checkbox:checked');
     const badge = document.getElementById('selectedCountBadge');
-    if (badge) {
-      badge.innerText = cbs.length + ' mahasiswa dipilih';
-    }
+    if (badge) badge.innerText = cbs.length + ' mahasiswa dipilih';
   }
 
   function filterMemberList(query) {
     const q = (query || '').toLowerCase().trim();
-    const rows = document.querySelectorAll('.member-check-row');
-    rows.forEach(r => {
+    document.querySelectorAll('.member-check-row').forEach(r => {
       const name = r.getAttribute('data-name') || '';
-      if (!q || name.includes(q)) {
-        r.style.display = 'flex';
-      } else {
-        r.style.display = 'none';
-      }
+      r.style.display = (!q || name.includes(q)) ? 'flex' : 'none';
     });
   }
 
-  // Hover effect untuk baris checklist
   document.querySelectorAll('.member-check-row').forEach(row => {
     row.addEventListener('mouseenter', () => {
       row.style.background = 'rgba(255, 255, 255, 0.06)';

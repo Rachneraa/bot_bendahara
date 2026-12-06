@@ -507,61 +507,64 @@ router.get('/api/bot/status', requireAuth, async (req, res) => {
   });
 });
 
+// Helper bersama untuk resolusi semester & bulan terpilih (/members dan /kas)
+async function resolvePeriodSelection(queryParams = {}) {
+  const semesters = kasService.getSemesters();
+  const activePeriod = await kasService.getActiveKasPeriod();
+  const now = new Date();
+  const nowMonth = now.getMonth() + 1;
+  const nowYear = now.getFullYear();
+
+  const selectedSemester = queryParams.semester ? parseInt(queryParams.semester, 10) : activePeriod.semester;
+  const currentSemesterInfo = kasService.getSemesterInfo(selectedSemester);
+
+  let selectedMonth = queryParams.month ? parseInt(queryParams.month, 10) : null;
+  let selectedYear = queryParams.year ? parseInt(queryParams.year, 10) : null;
+
+  if (!selectedMonth || !selectedYear) {
+    const monthInSem = currentSemesterInfo.months.find(m => m.month === nowMonth && m.year === nowYear);
+    if (monthInSem) {
+      selectedMonth = nowMonth;
+      selectedYear = nowYear;
+    } else if (activePeriod.semester === selectedSemester) {
+      selectedMonth = activePeriod.month;
+      selectedYear = activePeriod.year;
+    } else {
+      selectedMonth = currentSemesterInfo.months[0].month;
+      selectedYear = currentSemesterInfo.months[0].year;
+    }
+  }
+
+  const monthlyStatus = await kasService.getMonthlyStatus(selectedMonth, selectedYear);
+  const selectedMonthObj = currentSemesterInfo.months.find(m => m.month === selectedMonth && m.year === selectedYear);
+  const selectedMonthName = selectedMonthObj ? selectedMonthObj.monthName : monthlyStatus.monthName;
+
+  return {
+    semesters,
+    activePeriod,
+    nowMonth,
+    nowYear,
+    selectedSemester,
+    currentSemesterInfo,
+    selectedMonth,
+    selectedYear,
+    selectedMonthName,
+    monthlyStatus
+  };
+}
+
 // -------------------------------------------------------------
 // 3. MANAJEMEN NAMA ANGGOTA (MEMBERS)
 // -------------------------------------------------------------
 router.get('/members', requireAuth, async (req, res) => {
   try {
     const members = await kasService.getMembers();
-    const semesters = kasService.getSemesters();
-    const activePeriod = await kasService.getActiveKasPeriod();
-    const now = new Date();
-    const nowMonth = now.getMonth() + 1;
-    const nowYear = now.getFullYear();
-
-    const selectedSemester = req.query.semester ? parseInt(req.query.semester, 10) : activePeriod.semester;
-    const currentSemesterInfo = kasService.getSemesterInfo(selectedSemester);
-
-    let selectedMonth = req.query.month ? parseInt(req.query.month, 10) : null;
-    let selectedYear = req.query.year ? parseInt(req.query.year, 10) : null;
-
-    if (!selectedMonth || !selectedYear) {
-      const monthInSem = currentSemesterInfo.months.find(m => m.month === nowMonth && m.year === nowYear);
-      if (monthInSem) {
-        selectedMonth = nowMonth;
-        selectedYear = nowYear;
-      } else if (activePeriod.semester === selectedSemester) {
-        selectedMonth = activePeriod.month;
-        selectedYear = activePeriod.year;
-      } else {
-        selectedMonth = currentSemesterInfo.months[0].month;
-        selectedYear = currentSemesterInfo.months[0].year;
-      }
-    }
-
-    const monthlyStatus = await kasService.getMonthlyStatus(selectedMonth, selectedYear);
-    const selectedMonthObj = currentSemesterInfo.months.find(m => m.month === selectedMonth && m.year === selectedYear);
-    const selectedMonthName = selectedMonthObj ? selectedMonthObj.monthName : monthlyStatus.monthName;
-
     res.render('members', {
       user: req.session.user,
       members,
-      semesters,
-      currentSemesterInfo,
-      selectedSemester,
-      selectedMonth,
-      selectedYear,
-      selectedMonthName,
-      monthlyStatus,
-      activePeriod,
-      activeMonth: activePeriod.month,
-      activeYear: activePeriod.year,
-      activeSemester: activePeriod.semester,
-      nowMonth,
-      nowYear,
       bulkStatus: req.query.status || null,
       bulkCount: req.query.count || 0,
-      formatter
+      errorMsg: req.query.error || null
     });
   } catch (err) {
     res.status(500).send('Error: ' + err.message);
@@ -668,7 +671,7 @@ router.post('/members/edit/:id', requireAuth, async (req, res) => {
       name,
       nim,
       phone_number,
-      is_active: is_active === '1' || is_active === 'on' || is_active === true
+      is_active: is_active === undefined ? true : (is_active === '1' || is_active === 'on' || is_active === true)
     });
     res.redirect('/members');
   } catch (err) {
@@ -1211,24 +1214,32 @@ router.post('/messages/test-reminder', requireAuth, async (req, res) => {
 // -------------------------------------------------------------
 router.get('/kas', requireAuth, async (req, res) => {
   try {
-    const saldoSummary = await kasService.getSaldoSummary();
-    const transactions = await kasService.getRecentTransactions(50);
-    const members = await kasService.getMembers(true);
-    const activePeriod = await kasService.getActiveKasPeriod();
-    const monthlyStatus = await kasService.getMonthlyStatus(activePeriod.month, activePeriod.year);
-    const monthsList = kasService.getAllMonthsList();
-    const targetGroup = await messageService.getSetting('target_group_jid');
-    const testGroup = await messageService.getSetting('test_group_jid');
+    const [
+      saldoSummary,
+      transactions,
+      members,
+      periodData,
+      monthsList,
+      targetGroup,
+      testGroup
+    ] = await Promise.all([
+      kasService.getSaldoSummary(),
+      kasService.getRecentTransactions(50),
+      kasService.getMembers(true),
+      resolvePeriodSelection(req.query),
+      Promise.resolve(kasService.getAllMonthsList()),
+      messageService.getSetting('target_group_jid'),
+      messageService.getSetting('test_group_jid')
+    ]);
 
     res.render('kas', {
       user: req.session.user,
       saldoSummary,
       transactions,
       members,
-      monthlyStatus,
-      activePeriod,
-      activeMonth: activePeriod.month,
-      activeYear: activePeriod.year,
+      ...periodData,
+      activeMonth: periodData.activePeriod.month,
+      activeYear: periodData.activePeriod.year,
       monthsList,
       currentYear: new Date().getFullYear(),
       targetGroup,
@@ -1236,10 +1247,61 @@ router.get('/kas', requireAuth, async (req, res) => {
       bulkStatus: req.query.bulk_status || null,
       bulkCount: req.query.bulk_count || 0,
       bulkTotal: req.query.bulk_total || 0,
+      adjustMsg: req.query.adjust_msg || null,
+      errorMsg: req.query.error || null,
       formatter
     });
   } catch (err) {
     res.status(500).send('Error: ' + err.message);
+  }
+});
+
+router.post('/kas/member-adjust', requireAuth, async (req, res) => {
+  const { member_id, action, amount, month, year, semester } = req.body;
+  const redirectQuery = `?semester=${encodeURIComponent(semester || 1)}&month=${encodeURIComponent(month || '')}&year=${encodeURIComponent(year || '')}`;
+
+  try {
+    const memberId = parseInt(member_id, 10);
+    const targetMonth = parseInt(month, 10);
+    const targetYear = parseInt(year, 10);
+    const nominal = parseInt(amount, 10);
+
+    if (!memberId || !targetMonth || !targetYear || !nominal || nominal <= 0) {
+      return res.redirect(`/kas${redirectQuery}&error=${encodeURIComponent('Data mahasiswa, periode, atau nominal tidak valid.')}`);
+    }
+
+    const username = req.session.user.username;
+    let msg = '';
+
+    if (action === 'sub') {
+      const st = await kasService.getMonthlyStatus(targetMonth, targetYear);
+      const memberInfo = (st.all || []).find(r => r.id === memberId);
+      const currentPaid = Number(memberInfo?.paidThisMonth || 0);
+      const newAmount = Math.max(0, currentPaid - nominal);
+      const result = await kasService.correctMemberIuran({
+        member_id: memberId,
+        new_amount: newAmount,
+        month: targetMonth,
+        year: targetYear,
+        created_by: username,
+        source: 'web_dashboard'
+      });
+      msg = `Iuran ${result.member.name} (${result.monthName} ${targetYear}) dikoreksi menjadi ${formatter.formatRupiah(result.newAmount)}.`;
+    } else {
+      const result = await kasService.recordIuranMonthly({
+        member_id: memberId,
+        month: targetMonth,
+        year: targetYear,
+        amount: nominal,
+        created_by: username,
+        source: 'web_dashboard'
+      });
+      msg = `Berhasil menambah iuran ${result.member.name} sebesar ${formatter.formatRupiah(nominal)} untuk ${result.monthName} ${targetYear}.`;
+    }
+
+    res.redirect(`/kas${redirectQuery}&adjust_msg=${encodeURIComponent(msg)}`);
+  } catch (err) {
+    res.redirect(`/kas${redirectQuery}&error=${encodeURIComponent(err.message)}`);
   }
 });
 

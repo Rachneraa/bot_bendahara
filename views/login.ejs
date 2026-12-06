@@ -7,7 +7,7 @@
   <title>Chika Bot Login</title>
   <link rel="preconnect" href="https://esm.sh" crossorigin>
   <link rel="stylesheet" href="/css/login.css">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🤖</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%239D71E8%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><path d=%22M12 8V4H8%22/><rect width=%2216%22 height=%2212%22 x=%224%22 y=%228%22 rx=%222%22/><path d=%22M2 14h2M20 14h2M15 13v2M9 13v2%22/></svg>">
   <script type="importmap">
     {
       "imports": {
@@ -36,14 +36,16 @@
           class="avatar-img"
           onerror="this.parentElement.classList.add('is-fallback')"
         >
-        <span class="avatar-fallback" aria-hidden="true">🤖</span>
+        <span class="avatar-fallback" aria-hidden="true">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>
+        </span>
       </div>
       <h1 class="login-title">CHIKA BOT LOGIN</h1>
     </div>
 
     <% if (error) { %>
       <div class="login-alert" role="alert">
-        <span aria-hidden="true">⚠️</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
         <span><%= error %></span>
       </div>
     <% } %>

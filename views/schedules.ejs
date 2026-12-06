@@ -7,15 +7,15 @@
       <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
         <% if (sweatWeekConfig && sweatWeekConfig.isActive) { %>
           <span class="badge" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24; font-weight: 700; border: 1px solid rgba(245, 158, 11, 0.4);">
-            🔥 MINGGU TENANG (<%= (sweatWeekConfig.type || 'uts').toUpperCase() %>) SEDANG AKTIF
+            <svg class="ic"><use href="#ic-bolt"/></svg> MINGGU TENANG (<%= (sweatWeekConfig.type || 'uts').toUpperCase() %>) SEDANG AKTIF
           </span>
         <% } else if (examPeriod && examPeriod.isExam) { %>
           <span class="badge" style="background: rgba(239, 68, 68, 0.2); color: #f87171; font-weight: 700; border: 1px solid rgba(239, 68, 68, 0.4);">
-            📝 MASA UJIAN (<%= (examPeriod.type || 'uts').toUpperCase() %>) BERLANGSUNG
+            <svg class="ic"><use href="#ic-file-text"/></svg> MASA UJIAN (<%= (examPeriod.type || 'uts').toUpperCase() %>) BERLANGSUNG
           </span>
         <% } else { %>
           <span class="badge" style="background: rgba(99, 102, 241, 0.2); color: #a5b4fc; font-weight: 700; border: 1px solid rgba(99, 102, 241, 0.4);">
-            🎓 KULIAH REGULER BERJALAN
+            <svg class="ic"><use href="#ic-graduation"/></svg> KULIAH REGULER BERJALAN
           </span>
         <% } %>
         <span style="font-size: 0.8rem; color: var(--text-dim);">Tahun Akademik <%= academicCalendar.academic_year %></span>
@@ -50,15 +50,15 @@
       <% if (sweatWeekConfig && sweatWeekConfig.isActive) { %>
         <form action="/schedules/sweat-week/reset" method="POST" onsubmit="return confirm('Kembalikan status kuliah ke normal (matikan mode minggu tenang)?');" style="margin: 0;">
           <button type="submit" class="btn btn-secondary" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;">
-            🛑 Matikan Minggu Tenang
+            <svg class="ic"><use href="#ic-ban"/></svg> Matikan Minggu Tenang
           </button>
         </form>
         <button onclick="openModal('modalSweatWeek')" class="btn btn-secondary">
-          ✏️ Edit Pengecualian
+          <svg class="ic"><use href="#ic-edit"/></svg> Edit Pengecualian
         </button>
       <% } else { %>
         <button onclick="openModal('modalSweatWeek')" class="btn btn-primary" style="background: linear-gradient(135deg, #f59e0b, #d97706); border: none;">
-          ⚡ Set Minggu Tenang (Sweat Week)
+          <svg class="ic"><use href="#ic-bolt"/></svg> Set Minggu Tenang (Sweat Week)
         </button>
       <% } %>
     </div>
@@ -73,7 +73,7 @@
     </p>
   </div>
   <button onclick="openModal('modalAddSchedule')" class="btn btn-primary">
-    ➕ Tambah Jadwal Kuliah
+    <svg class="ic"><use href="#ic-plus"/></svg> Tambah Jadwal Kuliah
   </button>
 </div>
 
@@ -123,7 +123,7 @@
               <% if (s.status_override === 'batal') { %>
                 <div style="margin-top: 6px; font-size: 0.8rem; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 6px; padding: 5px 8px; color: #fca5a5;">
                   <div style="font-weight: 700; display: flex; align-items: center; gap: 4px;">
-                    <span>❌</span> KELAS DIBATALKAN / KOSONG:
+                    <svg class="ic"><use href="#ic-x-circle"/></svg> KELAS DIBATALKAN / KOSONG:
                   </div>
                   <div style="color: #fff; margin-top: 2px;"><%= s.status_note %></div>
                   <% if (s.override_date) { %>
@@ -135,7 +135,7 @@
               <% } else if (s.status_override === 'online') { %>
                 <div style="margin-top: 6px; font-size: 0.8rem; background: rgba(59, 130, 246, 0.15); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 6px; padding: 5px 8px; color: #93c5fd;">
                   <div style="font-weight: 700; display: flex; align-items: center; gap: 4px;">
-                    <span>💻</span> KULIAH ONLINE (DARING):
+                    <svg class="ic"><use href="#ic-monitor"/></svg> KULIAH ONLINE (DARING):
                   </div>
                   <div style="color: #fff; margin-top: 2px; word-break: break-all;"><%= s.status_note %></div>
                   <% if (s.override_date) { %>
@@ -147,7 +147,7 @@
               <% } else if (s.status_override === 'pindah') { %>
                 <div style="margin-top: 6px; font-size: 0.8rem; background: rgba(168, 85, 247, 0.15); border: 1px solid rgba(168, 85, 247, 0.35); border-radius: 6px; padding: 5px 8px; color: #d8b4fe;">
                   <div style="font-weight: 700; display: flex; align-items: center; gap: 4px;">
-                    <span>🔄</span> PINDAH KE <%= (s.override_day || '').toUpperCase() %>:
+                    <svg class="ic"><use href="#ic-refresh"/></svg> PINDAH KE <%= (s.override_day || '').toUpperCase() %>:
                   </div>
                   <div style="color: #fff; margin-top: 2px;">
                     <%= formatter.formatTime(s.override_start_time) %> - <%= formatter.formatTime(s.override_end_time) %> WIB (<%= s.override_location %>)
@@ -162,7 +162,7 @@
               <% if (s.temp_note) { %>
                 <div style="margin-top: 6px; font-size: 0.8rem; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 6px; padding: 5px 8px; color: #fde047;">
                   <div style="font-weight: 700; display: flex; align-items: center; gap: 4px;">
-                    <span>📌</span> Tugas (1x Pakai):
+                    <svg class="ic"><use href="#ic-pin"/></svg> Tugas (1x Pakai):
                   </div>
                   <div style="color: #fff; margin-top: 2px;"><%= s.temp_note %></div>
                   <% if (s.temp_note_date) { 
@@ -198,7 +198,7 @@
                   class="btn btn-secondary btn-sm" 
                   style="background: rgba(168, 85, 247, 0.2); border-color: rgba(168, 85, 247, 0.4); color: #c084fc;"
                   title="Atur Status Pertemuan (Batal / Online / Pindah)">
-                  🎓 Status 1x
+                  <svg class="ic"><use href="#ic-graduation"/></svg> Status 1x
                 </button>
                 <button 
                   type="button"
@@ -209,7 +209,7 @@
                   class="btn btn-secondary btn-sm" 
                   style="background: rgba(245, 158, 11, 0.2); border-color: rgba(245, 158, 11, 0.4); color: #fbbf24;"
                   title="Atur Catatan Tugas / Bawaan (1x Pakai)">
-                  📌 Tugas 1x
+                  <svg class="ic"><use href="#ic-pin"/></svg> Tugas 1x
                 </button>
                 <button 
                   type="button"
@@ -224,11 +224,11 @@
                   onclick="openEditScheduleModal(this)"
                   class="btn btn-secondary btn-sm" 
                   title="Edit">
-                  ✏️
+                  <svg class="ic"><use href="#ic-edit"/></svg>
                 </button>
                 <form action="/schedules/delete/<%= s.id %>" method="POST" onsubmit="return confirm('Hapus jadwal matkul <%= s.course_name %>?');" style="display: inline;">
                   <button type="submit" class="btn btn-danger btn-sm" title="Hapus">
-                    🗑️
+                    <svg class="ic"><use href="#ic-trash"/></svg>
                   </button>
                 </form>
               </div>
@@ -250,10 +250,10 @@
   </div>
   <div style="display: flex; gap: 10px; flex-wrap: wrap;">
     <button onclick="openModal('modalBroadcastExam')" class="btn btn-secondary">
-      📢 Siarkan Jadwal ke Grup WA
+      <svg class="ic"><use href="#ic-megaphone"/></svg> Siarkan Jadwal ke Grup WA
     </button>
     <button onclick="openModal('modalAddExam')" class="btn btn-primary">
-      ➕ Tambah Jadwal Ujian
+      <svg class="ic"><use href="#ic-plus"/></svg> Tambah Jadwal Ujian
     </button>
   </div>
 </div>
@@ -313,7 +313,7 @@
             <td style="text-align: right;">
               <form action="/schedules/exams/delete/<%= ex.id %>" method="POST" onsubmit="return confirm('Hapus jadwal ujian <%= ex.course_name %>?');" style="display: inline;">
                 <button type="submit" class="btn btn-danger btn-sm" title="Hapus">
-                  🗑️
+                  <svg class="ic"><use href="#ic-trash"/></svg>
                 </button>
               </form>
             </td>
@@ -329,7 +329,7 @@
   <div class="modal-content">
     <div class="card-header">
       <h3 class="card-title">Tambah Jadwal Kuliah</h3>
-      <button onclick="closeModal('modalAddSchedule')" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+      <button type="button" onclick="closeModal('modalAddSchedule')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
     <form action="/schedules/add" method="POST">
       <div class="form-group">
@@ -384,7 +384,7 @@
   <div class="modal-content">
     <div class="card-header">
       <h3 class="card-title">Edit Jadwal Kuliah</h3>
-      <button onclick="closeModal('modalEditSchedule')" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+      <button type="button" onclick="closeModal('modalEditSchedule')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
     <form id="formEditSchedule" method="POST">
       <div class="form-group">
@@ -528,8 +528,8 @@
 <div class="modal-overlay" id="modalTaskNote">
   <div class="modal-content">
     <div class="card-header">
-      <h3 class="card-title">📌 Atur Catatan Tugas / Bawaan (1x Pakai)</h3>
-      <button onclick="closeModal('modalTaskNote')" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+      <h3 class="card-title"><svg class="ic"><use href="#ic-pin"/></svg> Atur Catatan Tugas / Bawaan (1x Pakai)</h3>
+      <button type="button" onclick="closeModal('modalTaskNote')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
     <form id="formTaskNote" method="POST">
       <div style="margin-bottom: 16px; padding: 12px 14px; background: rgba(99, 102, 241, 0.12); border-left: 3px solid #6366f1; border-radius: 6px; font-size: 0.85rem; color: #c7d2fe;">
@@ -546,7 +546,7 @@
 
       <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 20px;">
         <button type="button" id="btnDeleteTaskNote" onclick="clearTaskNote()" class="btn btn-danger btn-sm" style="display: none;">
-          🗑️ Hapus Catatan
+          <svg class="ic"><use href="#ic-trash"/></svg> Hapus Catatan
         </button>
         <div style="display: flex; gap: 10px; margin-left: auto;">
           <button type="button" onclick="closeModal('modalTaskNote')" class="btn btn-secondary">Batal</button>
@@ -562,8 +562,8 @@
 <div class="modal-overlay" id="modalClassStatus">
   <div class="modal-content">
     <div class="card-header">
-      <h3 class="card-title">🎓 Atur Status Perkuliahan (1x Pakai)</h3>
-      <button onclick="closeModal('modalClassStatus')" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+      <h3 class="card-title"><svg class="ic"><use href="#ic-graduation"/></svg> Atur Status Perkuliahan (1x Pakai)</h3>
+      <button type="button" onclick="closeModal('modalClassStatus')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
     <form id="formClassStatus" method="POST">
       <div style="margin-bottom: 16px; padding: 12px 14px; background: rgba(168, 85, 247, 0.12); border-left: 3px solid #a855f7; border-radius: 6px; font-size: 0.85rem; color: #e9d5ff;">
@@ -576,10 +576,10 @@
       <div class="form-group">
         <label for="selectStatusType">Status Pertemuan</label>
         <select id="selectStatusType" name="status_type" onchange="onStatusTypeChange()" required style="width: 100%; border-radius: var(--radius-sm); padding: 10px; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: #fff;">
-          <option value="normal">✅ Normal / Reguler (Sesuai Jadwal)</option>
-          <option value="batal">❌ Dibatalkan / Kelas Kosong</option>
-          <option value="online">💻 Kuliah Online (Daring / Zoom / GMeet)</option>
-          <option value="pindah">🔄 Pindah Jadwal (Kuliah Pengganti)</option>
+          <option value="normal">Normal / Reguler (Sesuai Jadwal)</option>
+          <option value="batal">Dibatalkan / Kelas Kosong</option>
+          <option value="online">Kuliah Online (Daring / Zoom / GMeet)</option>
+          <option value="pindah">Pindah Jadwal (Kuliah Pengganti)</option>
         </select>
       </div>
 
@@ -632,7 +632,7 @@
       <div class="form-group" style="margin-top: 14px; background: rgba(0,0,0,0.2); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border-color);">
         <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 0;">
           <input type="checkbox" name="broadcast_announcement" checked value="on" style="cursor: pointer; width: 16px; height: 16px;">
-          <span style="font-size: 0.85rem; color: #fff;">📢 Kirim pengumuman langsung ke Grup Kelas WhatsApp</span>
+          <span style="font-size: 0.85rem; color: #fff;"><svg class="ic"><use href="#ic-megaphone"/></svg> Kirim pengumuman langsung ke Grup Kelas WhatsApp</span>
         </label>
       </div>
 
@@ -648,8 +648,8 @@
 <div class="modal-overlay" id="modalSweatWeek">
   <div class="modal-content" style="max-width: 600px;">
     <div class="card-header">
-      <h3 class="card-title">⚡ Pengaturan Minggu Tenang (Sweat Week)</h3>
-      <button onclick="closeModal('modalSweatWeek')" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+      <h3 class="card-title"><svg class="ic"><use href="#ic-bolt"/></svg> Pengaturan Minggu Tenang (Sweat Week)</h3>
+      <button type="button" onclick="closeModal('modalSweatWeek')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
     <form action="/schedules/sweat-week/set" method="POST">
       <div class="form-group">
@@ -701,7 +701,7 @@
       <div class="form-group" style="background: rgba(0,0,0,0.2); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border-color);">
         <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 0;">
           <input type="checkbox" name="broadcast_announcement" checked value="on" style="cursor: pointer; width: 16px; height: 16px;">
-          <span style="font-size: 0.85rem; color: #fff;">📢 Kirim siaran pengumuman Minggu Tenang langsung ke Grup WhatsApp</span>
+          <span style="font-size: 0.85rem; color: #fff;"><svg class="ic"><use href="#ic-megaphone"/></svg> Kirim siaran pengumuman Minggu Tenang langsung ke Grup WhatsApp</span>
         </label>
       </div>
 
@@ -717,8 +717,8 @@
 <div class="modal-overlay" id="modalAddExam">
   <div class="modal-content" style="max-width: 550px;">
     <div class="card-header">
-      <h3 class="card-title">➕ Tambah Jadwal Ujian (UTS / UAS)</h3>
-      <button onclick="closeModal('modalAddExam')" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+      <h3 class="card-title"><svg class="ic"><use href="#ic-plus"/></svg> Tambah Jadwal Ujian (UTS / UAS)</h3>
+      <button type="button" onclick="closeModal('modalAddExam')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
     <form action="/schedules/exams/add" method="POST">
       <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 12px;">
@@ -790,8 +790,8 @@
 <div class="modal-overlay" id="modalBroadcastExam">
   <div class="modal-content" style="max-width: 500px;">
     <div class="card-header">
-      <h3 class="card-title">📢 Siarkan Jadwal Ujian ke Grup WA</h3>
-      <button onclick="closeModal('modalBroadcastExam')" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+      <h3 class="card-title"><svg class="ic"><use href="#ic-megaphone"/></svg> Siarkan Jadwal Ujian ke Grup WA</h3>
+      <button type="button" onclick="closeModal('modalBroadcastExam')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
     <form action="/schedules/exams/broadcast" method="POST">
       <div class="form-group">
@@ -808,7 +808,7 @@
       <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
         <button type="button" onclick="closeModal('modalBroadcastExam')" class="btn btn-secondary">Batal</button>
         <button type="submit" class="btn btn-primary" style="background: linear-gradient(135deg, #10b981, #059669); border: none;">
-          🚀 Kirim Broadcast Sekarang
+          <svg class="ic"><use href="#ic-send"/></svg> Kirim Broadcast Sekarang
         </button>
       </div>
     </form>

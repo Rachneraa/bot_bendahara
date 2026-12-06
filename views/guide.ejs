@@ -6,7 +6,7 @@
   <div class="glass-card" style="border-left: 4px solid var(--accent-primary);">
     <div class="card-header">
       <h3 class="card-title">
-        <span>🚀</span> Langkah Menghubungkan Bot ke Grup Kelas
+        <svg class="ic"><use href="#ic-bolt"/></svg> Langkah Menghubungkan Bot ke Grup Kelas
       </h3>
       <span class="badge badge-connected">Sangat Mudah</span>
     </div>
@@ -16,7 +16,7 @@
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px;">
       <div style="background: rgba(0, 0, 0, 0.3); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 18px;">
-        <div style="font-size: 1.5rem; margin-bottom: 8px;">1️⃣</div>
+        <div style="font-size: 1.35rem; font-weight: 800; color: var(--accent-light); margin-bottom: 8px;">01</div>
         <h4 style="color: #fff; font-size: 1rem; margin-bottom: 6px;">Masukkan Bot ke Grup</h4>
         <p style="font-size: 0.82rem; color: var(--text-dim); line-height: 1.5;">
           Buka WhatsApp di HP Anda, buka grup kelas, lalu tambahkan nomor akun WhatsApp bot Anda sebagai anggota grup.
@@ -24,7 +24,7 @@
       </div>
 
       <div style="background: rgba(0, 0, 0, 0.3); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 18px;">
-        <div style="font-size: 1.5rem; margin-bottom: 8px;">2️⃣</div>
+        <div style="font-size: 1.35rem; font-weight: 800; color: var(--accent-light); margin-bottom: 8px;">02</div>
         <h4 style="color: #fff; font-size: 1rem; margin-bottom: 6px;">Jadikan Admin Grup</h4>
         <p style="font-size: 0.82rem; color: var(--text-dim); line-height: 1.5;">
           Jadikan akun bot sebagai <strong>Admin Grup</strong> agar bot diizinkan oleh WhatsApp untuk mengambil daftar anggota dan melakukan tag <code>@everyone</code>.
@@ -32,7 +32,7 @@
       </div>
 
       <div style="background: rgba(0, 0, 0, 0.3); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 18px;">
-        <div style="font-size: 1.5rem; margin-bottom: 8px;">3️⃣</div>
+        <div style="font-size: 1.35rem; font-weight: 800; color: var(--accent-light); margin-bottom: 8px;">03</div>
         <h4 style="color: #fff; font-size: 1rem; margin-bottom: 6px;">Ketik !bot setgroup</h4>
         <p style="font-size: 0.82rem; color: var(--text-dim); line-height: 1.5;">
           Kirim chat teks <code>!bot setgroup</code> di dalam grup tersebut. Bot akan membalas konfirmasi dan ID grup otomatis tersimpan di sistem!
@@ -41,7 +41,7 @@
     </div>
 
     <div style="margin-top: 16px; padding: 12px 16px; background: rgba(99, 102, 241, 0.1); border: 1px dashed rgba(99, 102, 241, 0.35); border-radius: var(--radius-sm); font-size: 0.84rem; color: #c7d2fe;">
-      💡 <strong>Membuat Grup Testing / Uji Coba:</strong> Buat grup WhatsApp tersendiri untuk Anda uji coba, jadikan bot sebagai admin, lalu ketik <code>!bot settestgroup</code>. Anda dapat menguji perintah kas, jadwal, dan simulasi pengingat tanpa mengganggu grup kelas utama!
+      <svg class="ic"><use href="#ic-info"/></svg> <strong>Membuat Grup Testing / Uji Coba:</strong> Buat grup WhatsApp tersendiri untuk Anda uji coba, jadikan bot sebagai admin, lalu ketik <code>!bot settestgroup</code>. Anda dapat menguji perintah kas, jadwal, dan simulasi pengingat tanpa mengganggu grup kelas utama!
     </div>
   </div>
 
@@ -49,7 +49,7 @@
   <div class="glass-card">
     <div class="card-header">
       <h3 class="card-title">
-        <span>🤖</span> Daftar Lengkap Perintah Bot WhatsApp (<code>!bot</code>)
+        <svg class="ic"><use href="#ic-bot"/></svg> Daftar Lengkap Perintah Bot WhatsApp (<code>!bot</code>)
       </h3>
       <span class="badge" style="background: rgba(99, 102, 241, 0.2); color: #a5b4fc;">Khusus Admin</span>
     </div>
@@ -127,7 +127,7 @@
           </tr>
           <tr>
             <td><span class="badge badge-connected">Kas & Iuran</span></td>
-            <td><code>!bot kas masuk &lt;nominal&gt; [nama]</code><br><small style="color: var(--accent-cyan); font-weight: 600;">✨ Multi-Baris & Fuzzy Typo</small></td>
+            <td><code>!bot kas masuk &lt;nominal&gt; [nama]</code><br><small style="color: var(--accent-cyan); font-weight: 600;"><svg class="ic"><use href="#ic-sparkles"/></svg> Multi-Baris & Fuzzy Typo</small></td>
             <td><code>!bot kas masuk 10000 rof</code><br><br><code>!bot kas masuk</code><br><code>- 10k Rouf</code><br><code>- 10000 Budi</code><br><code>- 10k Siti</code></td>
             <td>
               Mencatat uang kas masuk secara cerdas:
@@ -136,13 +136,13 @@
                 <li><strong>Toleransi Typo:</strong> Potongan nama atau typo ringan (misal <code>rof</code>) otomatis mencocokkan ke <code>Rouf kholik</code>.</li>
                 <li><strong>Sesi Interaktif:</strong> Jika nama ambigu (misal ada 2 nama <code>Siti</code>), bot akan meminta Anda membalas dengan angka pilihan (<code>1</code> atau <code>2</code>).</li>
                 <li><strong>Peringatan Nama Tidak Terdaftar:</strong> Jika nama tidak cocok dengan siapapun, bot akan memberi peringatan.</li>
-                <li><strong>Web Dashboard:</strong> Tersedia tombol <strong>📥 Input Kas Massal</strong> di menu Kas untuk checklist mahasiswa per minggu atau copas daftar pembayaran sekaligus.</li>
+                <li><strong>Web Dashboard:</strong> Tersedia tombol <strong><svg class="ic"><use href="#ic-arrow-down"/></svg> Input Kas Massal</strong> di menu Kas untuk checklist mahasiswa per minggu atau copas daftar pembayaran sekaligus.</li>
               </ul>
             </td>
           </tr>
           <tr>
             <td><span class="badge badge-connected">Kas & Iuran</span></td>
-            <td><code>!bot kas koreksi &lt;nama&gt; &lt;nominal&gt;</code><br><small style="color: #a5b4fc; font-weight: 600;">🛠️ Koreksi Nominal</small></td>
+            <td><code>!bot kas koreksi &lt;nama&gt; &lt;nominal&gt;</code><br><small style="color: #a5b4fc; font-weight: 600;"><svg class="ic"><use href="#ic-edit"/></svg> Koreksi Nominal</small></td>
             <td><code>!bot kas koreksi kiki 10000</code><br><code>!bot kas koreksi kiki 10k</code><br><code>!bot kas koreksi 10k kiki</code></td>
             <td>Mengoreksi / memperbarui nominal iuran mahasiswa langsung dari WhatsApp jika salah catat atau salah deteksi typo. Sistem otomatis menghitung selisih, mencatat penyesuaian di mutasi kas, dan memperbarui status lunas/cicil.</td>
           </tr>
@@ -212,7 +212,7 @@
             <td><span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #fbbf24;">Mahasiswa</span></td>
             <td><code>!bot member tambah &lt;nama1, nama2, ...&gt;</code></td>
             <td><code>!bot member tambah Ahmad Dani, Budi Santoso, Siti</code></td>
-            <td>Menambahkan mahasiswa ke daftar kelas lewat WhatsApp (bisa satu atau banyak sekaligus dipisahkan tanda koma). Untuk 40+ mahasiswa, sangat direkomendasikan memakai menu <strong>📋 Tambah Massal</strong> di dashboard web.</td>
+            <td>Menambahkan mahasiswa ke daftar kelas lewat WhatsApp (bisa satu atau banyak sekaligus dipisahkan tanda koma). Untuk 40+ mahasiswa, sangat direkomendasikan memakai menu <strong><svg class="ic"><use href="#ic-list"/></svg> Tambah Massal</strong> di dashboard web.</td>
           </tr>
 
           <!-- Jadwal -->
@@ -244,7 +244,7 @@
           </tr>
           <tr>
             <td><span class="badge" style="background: rgba(234, 179, 8, 0.15); color: #facc15;">Tugas 1x</span></td>
-            <td><code>!bot tugas &lt;matkul/id&gt; &lt;catatan&gt;</code><br><small style="color: #facc15; font-weight: 600;">📌 Berlaku 1x Pakai</small></td>
+            <td><code>!bot tugas &lt;matkul/id&gt; &lt;catatan&gt;</code><br><small style="color: #facc15; font-weight: 600;"><svg class="ic"><use href="#ic-pin"/></svg> Berlaku 1x Pakai</small></td>
             <td><code>!bot tugas kalkulus bawa modul bab 3 & kalkulator</code><br><code>!bot tugas pemrograman web | bawa laptop</code><br><code>!bot tugas 2 bawa karton</code></td>
             <td>Menyimpan catatan tugas atau barang bawaan khusus untuk perkuliahan mendatang (khusus Admin). Catatan ini <strong>hanya berlaku 1x</strong> dan akan <strong>otomatis terhapus</strong> begitu jam selesai kuliah lewat.</td>
           </tr>
@@ -264,19 +264,19 @@
           </tr>
           <tr>
             <td><span class="badge" style="background: rgba(168, 85, 247, 0.15); color: #c084fc;">Status 1x</span></td>
-            <td><code>!bot kuliah batal &lt;matkul&gt; [alasan]</code><br><small style="color: #f87171; font-weight: 600;">❌ Kelas Kosong</small></td>
+            <td><code>!bot kuliah batal &lt;matkul&gt; [alasan]</code><br><small style="color: #f87171; font-weight: 600;"><svg class="ic"><use href="#ic-x-circle"/></svg> Kelas Kosong</small></td>
             <td><code>!bot kuliah batal kalkulus dosen sakit</code><br><code>!bot kuliah batal logika komputasi</code></td>
             <td>Menandai perkuliahan <strong>ditiadakan / kelas kosong</strong> untuk 1x pertemuan terdekat. Bot otomatis mengirimkan pengumuman ke grup, mematikan pengingat H-3 Jam & H-0 (00:00), dan mencoret matkul di list jadwal. Kembali normal setelah jam kuliah lewat.</td>
           </tr>
           <tr>
             <td><span class="badge" style="background: rgba(168, 85, 247, 0.15); color: #c084fc;">Status 1x</span></td>
-            <td><code>!bot kuliah online &lt;matkul&gt; &lt;link/info&gt;</code><br><small style="color: #60a5fa; font-weight: 600;">💻 Kuliah Online</small></td>
+            <td><code>!bot kuliah online &lt;matkul&gt; &lt;link/info&gt;</code><br><small style="color: #60a5fa; font-weight: 600;"><svg class="ic"><use href="#ic-monitor"/></svg> Kuliah Online</small></td>
             <td><code>!bot kuliah online kalkulus https://zoom.us/j/123456</code><br><code>!bot kuliah online logika komputasi | via GMeet link menyusul</code></td>
             <td>Mengalihkan perkuliahan menjadi <strong>Online / Daring</strong> untuk 1x pertemuan terdekat. Bot mengirimkan broadcast ke grup dan memperbarui link pada pengingat otomatis H-3 Jam & rangkuman 00:00. Kembali normal setelah kelas usai.</td>
           </tr>
           <tr>
             <td><span class="badge" style="background: rgba(168, 85, 247, 0.15); color: #c084fc;">Status 1x</span></td>
-            <td><code>!bot kuliah pindah &lt;matkul&gt; &lt;hari&gt; &lt;jam&gt; [ruang]</code><br><small style="color: #c084fc; font-weight: 600;">🔄 Kuliah Pengganti</small></td>
+            <td><code>!bot kuliah pindah &lt;matkul&gt; &lt;hari&gt; &lt;jam&gt; [ruang]</code><br><small style="color: #c084fc; font-weight: 600;"><svg class="ic"><use href="#ic-refresh"/></svg> Kuliah Pengganti</small></td>
             <td><code>!bot kuliah pindah kalkulus kamis 09:00-11:00 R5305</code><br><code>!bot kuliah pindah algoritma | jumat | 13.00-15.00 | Lab 2</code></td>
             <td>Memindahkan jadwal kuliah untuk 1x pertemuan. Bot menonaktifkan pengingat di hari lama, mengaktifkan pengingat di hari & jam baru, lalu otomatis kembali normal setelah kelas pengganti usai.</td>
           </tr>
@@ -289,13 +289,13 @@
 
           <!-- Acak Kelompok (Spin) -->
           <tr>
-            <td><span class="badge" style="background: rgba(236, 72, 153, 0.15); color: #f472b6;">🎰 Acak Kelompok</span></td>
+            <td><span class="badge" style="background: rgba(236, 72, 153, 0.15); color: #f472b6;"><svg class="ic"><use href="#ic-shuffle"/></svg> Acak Kelompok</span></td>
             <td><code>!bot spin &lt;jumlah&gt; [cewe: nama1, nama2...]</code></td>
             <td><code>!bot spin 5</code><br><code>!bot spin 5 cewe: Ani, Bunga, Citra</code></td>
             <td>Membagi kelompok dengan target orang per kelompok. Sisa anggota <strong>otomatis dilebur rata</strong> (misal jadi kelompok 5, 6, atau 7 orang). Jika parameter <code>cewe:</code> disertakan atau toggle diaktifkan di Web, seluruh mahasiswi perempuan disatukan ke dalam <strong>Kelompok 1 (Khusus Cewek)</strong> tanpa dicampur laki-laki (khusus Admin).</td>
           </tr>
           <tr>
-            <td><span class="badge" style="background: rgba(236, 72, 153, 0.15); color: #f472b6;">🎰 Acak Kelompok</span></td>
+            <td><span class="badge" style="background: rgba(236, 72, 153, 0.15); color: #f472b6;"><svg class="ic"><use href="#ic-shuffle"/></svg> Acak Kelompok</span></td>
             <td><code>!bot spin kelompok &lt;jumlah&gt;</code></td>
             <td><code>!bot spin kelompok 4</code><br><code>!bot spin kelompok 4 cewe: Ani, Bunga</code></td>
             <td>Membagi seluruh mahasiswa rata menjadi sejumlah total kelompok yang ditentukan (khusus Admin).</td>
@@ -309,19 +309,19 @@
   <div class="glass-card">
     <div class="card-header">
       <h3 class="card-title">
-        <span>⏰</span> Cara Kerja Pengingat Kelas Otomatis
+        <svg class="ic"><use href="#ic-clock"/></svg> Cara Kerja Pengingat Kelas Otomatis
       </h3>
     </div>
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px;">
       <div style="background: rgba(0, 0, 0, 0.25); padding: 20px; border-radius: var(--radius-md); border: 1px solid var(--border-color);">
-        <h4 style="color: var(--accent-cyan); font-size: 1.05rem; margin-bottom: 8px;">🌙 Pengingat Hari-H (Jam 00:00 WIB)</h4>
+        <h4 style="color: var(--accent-cyan); font-size: 1.05rem; margin-bottom: 8px;"><svg class="ic"><use href="#ic-moon"/></svg> Pengingat Hari-H (Jam 00:00 WIB)</h4>
         <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.6;">
           Tepat saat pergantian hari (pukul 00:00 WIB), bot otomatis mengirimkan <strong>1 pesan rangkuman lengkap</strong> jadwal perkuliahan hari tersebut ke grup WhatsApp kelas (dosen, jam, ruang/link daring, & tugas/bawaan). Jika hari libur / tidak ada perkuliahan, bot tetap diam.
         </p>
       </div>
 
       <div style="background: rgba(0, 0, 0, 0.25); padding: 20px; border-radius: var(--radius-md); border: 1px solid var(--border-color);">
-        <h4 style="color: var(--accent-amber); font-size: 1.05rem; margin-bottom: 8px;">⏳ Pengingat 3 Jam Sebelum Kelas (H-3 Jam)</h4>
+        <h4 style="color: var(--accent-amber); font-size: 1.05rem; margin-bottom: 8px;"><svg class="ic"><use href="#ic-clock"/></svg> Pengingat 3 Jam Sebelum Kelas (H-3 Jam)</h4>
         <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.6;">
           Sistem scheduler memeriksa jadwal setiap menit. Tepat <strong>3 jam</strong> sebelum jam masuk kuliah, bot akan otomatis mengirim pengingat spesifik ke grup WhatsApp kelas dengan mention seluruh anggota agar mempersiapkan materi dan tugas kuliah.
         </p>
@@ -329,9 +329,9 @@
     </div>
 
     <div style="margin-top: 20px; padding: 16px; background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.25); border-radius: var(--radius-md);">
-      <h5 style="color: #fff; font-size: 0.92rem; margin-bottom: 6px;">💡 Tag Variabel Template yang Tersedia:</h5>
+      <h5 style="color: #fff; font-size: 0.92rem; margin-bottom: 6px;"><svg class="ic"><use href="#ic-info"/></svg> Tag Variabel Template yang Tersedia:</h5>
       <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.6;">
-        Anda dapat mengubah gaya tulisan notifikasi di menu <strong>💬 Pesan & Siaran</strong> menggunakan variabel berikut:<br>
+        Anda dapat mengubah gaya tulisan notifikasi di menu <strong><svg class="ic"><use href="#ic-megaphone"/></svg> Siaran</strong> menggunakan variabel berikut:<br>
         <code>{matkul}</code> (Nama Mata Kuliah) • <code>{dosen}</code> (Nama Dosen) • <code>{jam}</code> (Jam Mulai - Selesai) • <code>{note}</code> (Catatan / Ruangan) • <code>{hari}</code> (Hari Kuliah).
       </p>
     </div>
@@ -341,7 +341,7 @@
   <div class="glass-card">
     <div class="card-header">
       <h3 class="card-title">
-        <span>❓</span> Pertanyaan yang Sering Diajukan (FAQ)
+        <svg class="ic"><use href="#ic-help"/></svg> Pertanyaan yang Sering Diajukan (FAQ)
       </h3>
     </div>
     
@@ -363,7 +363,7 @@
       <div style="border-top: 1px solid var(--border-color); padding-top: 12px;">
         <h4 style="color: #fff; font-size: 0.95rem; margin-bottom: 4px;">Q: Bagaimana cara mengatur minggu perkuliahan (Minggu 1 - 16)?</h4>
         <p style="font-size: 0.85rem; color: var(--text-muted);">
-          A: Buka menu <strong>👥 Data Mahasiswa</strong>, pilih minggu yang diinginkan pada dropdown (misal Minggu ke-2), lalu klik tombol <strong>⭐ Set Jadi Minggu Aktif</strong>. Bot WhatsApp otomatis akan mencatat iuran sesuai minggu tersebut.
+          A: Buka menu <strong><svg class="ic"><use href="#ic-users"/></svg> Mahasiswa</strong>, pilih bulan yang diinginkan, lalu klik tombol <strong><svg class="ic"><use href="#ic-star"/></svg> Set Jadi Bulan Aktif</strong>. Bot WhatsApp otomatis akan mencatat iuran sesuai bulan tersebut.
         </p>
       </div>
     </div>

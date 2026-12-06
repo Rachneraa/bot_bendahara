@@ -13,23 +13,24 @@
     <div class="modal-content" style="max-width: 520px;">
       <div class="card-header">
         <h3 class="card-title">Hubungkan Akun WhatsApp Bot</h3>
-        <button type="button" onclick="closeModal('modalPairing')" class="modal-close-btn" aria-label="Tutup">✕</button>
+        <button type="button" onclick="closeModal('modalPairing')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
       </div>
 
       <% if (modalBridge) { %>
         <div class="alert" style="background: rgba(157, 113, 232, 0.16); border: 1px solid rgba(157, 113, 232, 0.4); color: #e9d5ff; margin-bottom: 16px;">
-          <span>🌐 Mode Bridge Lokal — Bot utama berjalan di server cPanel.</span>
-          <a href="https://bendahara.riachoune.my.id" target="_blank" class="btn btn-secondary btn-sm" style="margin-left: auto;">cPanel ↗</a>
+          <svg class="ic"><use href="#ic-globe"/></svg>
+          <span>Mode Bridge Lokal — Bot utama berjalan di server cPanel.</span>
+          <a href="https://bendahara.riachoune.my.id" target="_blank" class="btn btn-secondary btn-sm" style="margin-left: auto;">cPanel <svg class="ic"><use href="#ic-arrow-up-right"/></svg></a>
         </div>
       <% } %>
 
       <!-- Tab Pilihan Metode Tautkan -->
       <div style="display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px;">
         <button type="button" id="tabBtnPairCode" onclick="switchPairMethod('code')" class="btn btn-primary btn-sm" style="flex: 1;">
-          🔢 Kode Telepon (8 Digit)
+          <svg class="ic"><use href="#ic-key"/></svg> Kode Telepon (8 Digit)
         </button>
         <button type="button" id="tabBtnPairQR" onclick="switchPairMethod('qr')" class="btn btn-secondary btn-sm" style="flex: 1;">
-          📷 Scan QR Code
+          <svg class="ic"><use href="#ic-qr"/></svg> Scan QR Code
         </button>
       </div>
 
@@ -43,7 +44,7 @@
           </div>
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 24px; flex-wrap: wrap;">
             <button type="button" onclick="handleResetSession()" class="btn btn-secondary btn-sm" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.3);" title="Hapus sesi lama yang logout / gagal taut">
-              🧹 Reset Sesi Bersih
+              <svg class="ic"><use href="#ic-trash"/></svg> Reset Sesi Bersih
             </button>
             <div style="display: flex; gap: 10px;">
               <button type="button" onclick="closeModal('modalPairing')" class="btn btn-secondary">Tutup</button>
@@ -54,23 +55,23 @@
 
         <div id="modalPairingResult" style="display: none; margin-top: 20px; padding: 18px; background: rgba(0, 0, 0, 0.4); border: 2px solid var(--accent-primary); border-radius: var(--radius-md); text-align: center;">
           <p style="font-size: 0.88rem; color: var(--text-muted); margin: 0 0 6px 0;">
-            🔑 Masukkan kode ini pada WhatsApp HP Anda:
+            <svg class="ic"><use href="#ic-key"/></svg> Masukkan kode ini pada WhatsApp HP Anda:
           </p>
           <div id="modalCodeDisplay" style="font-size: 2.2rem; font-weight: 800; letter-spacing: 6px; color: var(--accent-cyan); font-family: monospace; padding: 10px 0; user-select: all;">
             ---- - ----
           </div>
           <div style="margin: 6px 0 12px 0; font-size: 0.88rem;">
             <span id="modalCountdown" style="color: var(--accent-amber); font-weight: 600;">
-              ⏳ Berlaku: <span id="modalSeconds">60</span> detik
+              <svg class="ic"><use href="#ic-clock"/></svg> Berlaku: <span id="modalSeconds">60</span> detik
             </span>
           </div>
           <div style="display: flex; justify-content: center; gap: 10px;">
             <button type="button" id="btnModalCopyCode" class="btn btn-secondary btn-sm" style="font-size: 0.85rem; padding: 6px 14px;">
-              📋 Salin Kode
+              <svg class="ic"><use href="#ic-copy"/></svg> Salin Kode
             </button>
           </div>
           <div style="margin-top: 16px; font-size: 0.8rem; color: var(--text-muted); text-align: left; background: rgba(255,255,255,0.03); padding: 12px 14px; border-radius: 6px; line-height: 1.5;">
-            <strong>📱 Langkah Input di HP:</strong><br>
+            <strong><svg class="ic"><use href="#ic-phone"/></svg> Langkah Input di HP:</strong><br>
             1. Buka aplikasi WhatsApp di HP Anda.<br>
             2. Masuk ke <strong>Perangkat Tertaut</strong> &gt; <strong>Tautkan Perangkat</strong>.<br>
             3. Ketuk <strong>Tautkan dengan nomor telepon saja</strong> di bagian bawah layar.<br>
@@ -85,14 +86,14 @@
           Buka WhatsApp di HP &gt; <strong>Perangkat Tertaut</strong> &gt; <strong>Tautkan Perangkat</strong>, lalu scan QR Code di bawah:
         </p>
         <div id="qrLoadingText" style="color: var(--accent-amber); font-size: 0.85rem; padding: 20px 0; display: <%= modalBot.qr ? 'none' : 'block' %>;">
-          ⏳ Menyiapkan QR Code WhatsApp... (Tunggu beberapa detik)
+          <svg class="ic"><use href="#ic-clock"/></svg> Menyiapkan QR Code WhatsApp... (Tunggu beberapa detik)
         </div>
         <div id="qrContainer" style="display: <%= modalBot.qr ? 'block' : 'none' %>; margin: 10px auto;">
           <img id="qrImageTag" src="https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=<%= encodeURIComponent(modalBot.qr || '') %>" style="width: 220px; height: 220px; border-radius: 10px; background: white; padding: 10px; border: 3px solid var(--accent-cyan); display: inline-block;" alt="QR Code WhatsApp">
         </div>
         <div style="margin-top: 14px;">
           <button type="button" onclick="handleResetSession()" class="btn btn-secondary btn-sm">
-            🔄 Muat Ulang QR Baru
+            <svg class="ic"><use href="#ic-refresh"/></svg> Muat Ulang QR Baru
           </button>
         </div>
       </div>

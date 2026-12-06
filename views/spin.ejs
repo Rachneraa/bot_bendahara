@@ -301,21 +301,21 @@
 <!-- Stat Cards -->
 <div class="stats-grid" style="margin-bottom: 24px;">
   <div class="stat-card">
-    <div class="stat-icon" style="color: var(--accent-primary);">👥</div>
+    <div class="stat-icon" style="color: var(--accent-primary);"><svg class="ic"><use href="#ic-users"/></svg></div>
     <div class="stat-info">
       <p>Total Mahasiswa Kelas</p>
       <h3><%= members.length %> Orang</h3>
     </div>
   </div>
   <div class="stat-card">
-    <div class="stat-icon" style="color: var(--accent-emerald);">🎰</div>
+    <div class="stat-icon" style="color: var(--accent-emerald);"><svg class="ic"><use href="#ic-shuffle"/></svg></div>
     <div class="stat-info">
       <p>Riwayat Acak Tersimpan</p>
       <h3><%= history.length %> Kali</h3>
     </div>
   </div>
   <div class="stat-card">
-    <div class="stat-icon" style="color: var(--accent-cyan);">⚖️</div>
+    <div class="stat-icon" style="color: var(--accent-cyan);"><svg class="ic"><use href="#ic-scale"/></svg></div>
     <div class="stat-info">
       <p>Peleburan Sisa</p>
       <h3 style="font-size: 1.15rem; color: #a5f3fc;">Otomatis Seimbang</h3>
@@ -328,7 +328,7 @@
   <!-- Sisi Kiri: Panel Kontrol Pengaturan Spin -->
   <div class="glass-card" style="padding: 20px;">
     <h3 style="font-size: 1.1rem; font-weight: 700; margin-bottom: 16px; display: flex; align-items: center; gap: 8px;">
-      <span>⚙️</span> Pengaturan Kelompok
+      <svg class="ic"><use href="#ic-settings"/></svg> Pengaturan Kelompok
     </h3>
 
     <!-- Judul Spin / Tugas -->
@@ -347,16 +347,16 @@
       </label>
       <div class="mode-toggle-group">
         <button type="button" class="mode-btn active" id="btnModeSize" onclick="setMode('size')">
-          👥 Orang / Kelompok
+          <svg class="ic"><use href="#ic-users"/></svg> Orang / Kelompok
         </button>
         <button type="button" class="mode-btn" id="btnModeCount" onclick="setMode('count')">
-          🏷️ Total Kelompok
+          <svg class="ic"><use href="#ic-tag"/></svg> Total Kelompok
         </button>
       </div>
 
       <!-- Helper text penjelasan adaptif -->
       <div id="modeDescription" style="font-size: 0.8rem; color: #94a3b8; background: rgba(99, 102, 241, 0.1); border-left: 3px solid var(--accent-primary); padding: 8px 12px; border-radius: 4px; line-height: 1.4;">
-        💡 <strong>Mode Target Anggota:</strong> Mengisi per kelompok sesuai target. Sisa anggota akan otomatis dilebur rata (misal menjadi kelompok berisi 5, 6, atau 7 orang) tanpa menyisakan kelompok terpencil.
+        <svg class="ic"><use href="#ic-info"/></svg> <strong>Mode Target Anggota:</strong> Mengisi per kelompok sesuai target. Sisa anggota akan otomatis dilebur rata (misal menjadi kelompok berisi 5, 6, atau 7 orang) tanpa menyisakan kelompok terpencil.
       </div>
     </div>
 
@@ -379,12 +379,12 @@
     <div style="background: rgba(244, 63, 94, 0.08); border: 1px solid rgba(244, 63, 94, 0.25); border-radius: var(--radius-sm); padding: 12px 14px; margin-bottom: 20px;">
       <label style="display: flex; align-items: center; justify-content: space-between; cursor: pointer; margin-bottom: 0;">
         <span style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 0.88rem; color: #fda4af;">
-          <span>🌸</span> Pisahkan 1 Kelompok Khusus Cewek
+          <svg class="ic"><use href="#ic-user"/></svg> Pisahkan 1 Kelompok Khusus Cewek
         </span>
         <input type="checkbox" id="toggleFemaleGroup" onchange="onToggleFemaleGroup()" style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--accent-rose);">
       </label>
       <div id="femaleGroupHelper" style="font-size: 0.8rem; color: #fecdd3; margin-top: 8px; line-height: 1.4; display: none;">
-        💡 Semua mahasiswi yang ditandai (<strong id="femaleCountBadge">0</strong> cewek) akan disatukan penuh ke dalam <strong>Kelompok 1 (Khusus Cewek)</strong> tanpa dicampur laki-laki. Sisanya diacak ke kelompok lain.
+        <svg class="ic"><use href="#ic-info"/></svg> Semua mahasiswi yang ditandai (<strong id="femaleCountBadge">0</strong> cewek) akan disatukan penuh ke dalam <strong>Kelompok 1 (Khusus Cewek)</strong> tanpa dicampur laki-laki. Sisanya diacak ke kelompok lain.
       </div>
     </div>
 
@@ -392,18 +392,21 @@
     <div style="margin-bottom: 20px;">
       <div class="tab-nav">
         <button type="button" class="tab-btn active" id="tabBtnDb" onclick="switchTab('db')">
-          👥 Anggota Kelas (<span id="countSelectedMember"><%= members.length %></span>)
+          <svg class="ic"><use href="#ic-users"/></svg> Anggota Kelas (<span id="countSelectedMember"><%= members.length %></span>)
         </button>
         <button type="button" class="tab-btn" id="tabBtnManual" onclick="switchTab('manual')">
-          ✍️ Input Manual
+          <svg class="ic"><use href="#ic-edit"/></svg> Input Manual
         </button>
       </div>
 
       <!-- Tab Content 1: Database Mahasiswa -->
       <div id="tabContentDb">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-          <input type="text" id="filterMember" placeholder="🔍 Cari nama..." oninput="filterMemberList()"
-            style="flex: 1; padding: 6px 10px; font-size: 0.8rem; border-radius: var(--radius-sm); background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: #fff; margin-right: 8px;">
+          <div style="position: relative; flex: 1; margin-right: 8px;">
+            <svg class="ic" style="position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--text-dim); pointer-events: none;"><use href="#ic-search"/></svg>
+            <input type="text" id="filterMember" placeholder="Cari nama..." oninput="filterMemberList()"
+              style="width: 100%; padding: 6px 10px 6px 28px; font-size: 0.8rem; border-radius: var(--radius-sm); background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: #fff;">
+          </div>
           <div style="display: flex; gap: 4px;">
             <button type="button" onclick="toggleAllMembers(true)" class="btn btn-secondary" style="padding: 4px 8px; font-size: 0.75rem;">Semua</button>
             <button type="button" onclick="toggleAllMembers(false)" class="btn btn-secondary" style="padding: 4px 8px; font-size: 0.75rem;">Reset</button>
@@ -429,7 +432,7 @@
               </div>
               <div style="display: flex; align-items: center; gap: 8px;">
                 <button type="button" class="btn-female-tag" id="btnFemale_<%= m.id %>" onclick="toggleFemaleStatus('<%= m.id %>', '<%= m.name.replace(/'/g, "\\'") %>')" title="Tandai sebagai Mahasiswi Cewek" style="display: none; padding: 3px 8px; font-size: 0.72rem; border-radius: 12px; border: 1px solid rgba(244, 63, 94, 0.4); background: rgba(0,0,0,0.3); color: #fda4af; cursor: pointer; transition: all 0.2s ease;">
-                  👩 Cewek
+                  <svg class="ic"><use href="#ic-user"/></svg> Cewek
                 </button>
                 <input type="checkbox" class="chk-member" id="chkMember_<%= m.id %>" value="<%= m.name %>" checked onchange="updateSelectedCount()"
                   style="width: 17px; height: 17px; cursor: pointer; accent-color: var(--accent-primary);">
@@ -453,7 +456,7 @@
 
         <div id="manualFemaleBox" style="display: none; margin-top: 12px; padding: 10px 12px; background: rgba(244, 63, 94, 0.08); border: 1px dashed rgba(244, 63, 94, 0.35); border-radius: var(--radius-sm);">
           <label style="font-size: 0.78rem; color: #fda4af; display: block; margin-bottom: 4px; font-weight: 600;">
-            🌸 Daftar Nama Cewek (1 nama per baris atau pisahkan koma):
+            <svg class="ic"><use href="#ic-user"/></svg> Daftar Nama Cewek (1 nama per baris atau pisahkan koma):
           </label>
           <textarea id="manualFemaleInput" rows="3" placeholder="Siti&#10;Dewi&#10;Putri" oninput="updateEstimatedInfo()"
             style="width: 100%; border-radius: 4px; padding: 6px 8px; background: rgba(0,0,0,0.3); border: 1px solid rgba(244, 63, 94, 0.3); color: #fff; font-family: inherit; font-size: 0.8rem;"></textarea>
@@ -463,7 +466,7 @@
 
     <!-- Tombol Spin Utama -->
     <button type="button" class="btn-spin-glow" id="btnDoSpin" onclick="executeSpin()">
-      <span>🎲</span> ACAK KELOMPOK SEKARANG
+      <svg class="ic"><use href="#ic-shuffle"/></svg> ACAK KELOMPOK SEKARANG
     </button>
   </div>
 
@@ -473,19 +476,19 @@
     <div class="glass-card" id="resultContainer" style="padding: 24px; min-height: 480px;">
       <!-- State 1: Placeholder Awal -->
       <div id="placeholderState" class="shuffle-box">
-        <div style="font-size: 3rem; margin-bottom: 12px;">🎰</div>
+        <div style="font-size: 3rem; margin-bottom: 12px; color: var(--accent-light);"><svg class="ic"><use href="#ic-shuffle"/></svg></div>
         <h3 style="font-size: 1.25rem; font-weight: 700; color: #fff; margin-bottom: 6px;">Siap Mengacak Kelompok</h3>
         <p style="color: var(--text-muted); font-size: 0.88rem; max-width: 420px; margin: 0 auto 20px auto; line-height: 1.5;">
           Tentukan judul, jumlah target per kelompok, dan daftar mahasiswa di panel sebelah kiri. Klik tombol <strong>Acak Kelompok Sekarang</strong> untuk memulai.
         </p>
         <div style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.8rem; background: rgba(255, 255, 255, 0.05); padding: 6px 14px; border-radius: 20px; color: #94a3b8; border: 1px solid var(--border-color);">
-          <span>✨</span> Algoritma Fisher-Yates + Round-Robin Seimbang
+          <svg class="ic"><use href="#ic-sparkles"/></svg> Algoritma Fisher-Yates + Round-Robin Seimbang
         </div>
       </div>
 
       <!-- State 2: Animasi Shuffling Loading -->
       <div id="shufflingState" class="shuffle-box" style="display: none;">
-        <div class="spinning-dice">🎲</div>
+        <div class="spinning-dice" style="color: var(--accent-light);"><svg class="ic"><use href="#ic-shuffle"/></svg></div>
         <h3 style="font-size: 1.3rem; font-weight: 700; color: #a5b4fc; margin: 16px 0 6px 0;">Mengacak Mahasiswa Secara Adil...</h3>
         <p style="color: var(--text-muted); font-size: 0.88rem;">Menyusun kelompok tanpa menyisakan anggota...</p>
       </div>
@@ -496,14 +499,14 @@
         <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 16px; border-bottom: 1px solid var(--border-color); padding-bottom: 18px;">
           <div>
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: var(--accent-emerald);">🎉 Pengacakan Berhasil</span>
+              <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: var(--accent-emerald);"><svg class="ic"><use href="#ic-check-circle"/></svg> Pengacakan Berhasil</span>
               <span id="resTimestamp" style="font-size: 0.78rem; color: var(--text-dim);"></span>
             </div>
             <h2 id="resTitle" style="font-size: 1.4rem; font-weight: 800; color: #fff; margin: 6px 0 4px 0;"></h2>
             <div style="display: flex; gap: 12px; font-size: 0.84rem; color: var(--text-muted);">
-              <span>👥 <strong id="resTotalMembers" style="color: #fff;">0</strong> Mahasiswa</span>
+              <span><svg class="ic"><use href="#ic-users"/></svg> <strong id="resTotalMembers" style="color: #fff;">0</strong> Mahasiswa</span>
               <span>•</span>
-              <span>🏷️ <strong id="resTotalGroups" style="color: #fff;">0</strong> Kelompok</span>
+              <span><svg class="ic"><use href="#ic-tag"/></svg> <strong id="resTotalGroups" style="color: #fff;">0</strong> Kelompok</span>
               <span>•</span>
               <span id="resDetailBadge" style="color: #a5b4fc;"></span>
             </div>
@@ -512,13 +515,13 @@
           <!-- Quick Action Buttons -->
           <div style="display: flex; gap: 8px; flex-wrap: wrap;">
             <button type="button" class="btn btn-secondary" onclick="copyFormattedText()" style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem;">
-              <span>📋</span> Salin Teks WA
+              <svg class="ic"><use href="#ic-copy"/></svg> Salin Teks WA
             </button>
             <button type="button" class="btn btn-primary" id="btnBroadcastWa" onclick="broadcastCurrentSpin()" style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; background: linear-gradient(135deg, #10b981 0%, #059669 100%); border-color: #10b981;">
-              <span>📢</span> Kirim ke WhatsApp
+              <svg class="ic"><use href="#ic-megaphone"/></svg> Kirim ke WhatsApp
             </button>
             <button type="button" class="btn btn-secondary" onclick="executeSpin()" title="Acak Ulang dengan pengaturan yang sama" style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.85rem;">
-              <span>🔄</span> Acak Ulang
+              <svg class="ic"><use href="#ic-refresh"/></svg> Acak Ulang
             </button>
           </div>
         </div>
@@ -534,7 +537,7 @@
 <div class="glass-card" style="margin-top: 32px; padding: 24px;">
   <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
     <div>
-      <h3 style="font-size: 1.15rem; font-weight: 700; color: #fff; margin: 0;">📜 Riwayat Pengacakan Kelompok</h3>
+      <h3 style="font-size: 1.15rem; font-weight: 700; color: #fff; margin: 0;"><svg class="ic"><use href="#ic-history"/></svg> Riwayat Pengacakan Kelompok</h3>
       <p style="font-size: 0.82rem; color: var(--text-muted); margin: 4px 0 0 0;">
         Hasil pengacakan tersimpan di database dan dapat dikirim kembali ke grup WhatsApp kapan saja.
       </p>
@@ -580,13 +583,13 @@
             <td style="font-size: 0.82rem; color: var(--text-dim);"><%= item.created_by || 'admin' %></td>
             <td style="text-align: right; white-space: nowrap;">
               <button type="button" class="btn btn-secondary" onclick="viewHistoryDetail(<%= item.id %>)" style="padding: 4px 8px; font-size: 0.75rem;" title="Tampilkan Hasil">
-                👁️ Tampilkan
+                <svg class="ic"><use href="#ic-eye"/></svg> Tampilkan
               </button>
               <button type="button" class="btn btn-secondary" onclick="broadcastHistorySpin(<%= item.id %>)" style="padding: 4px 8px; font-size: 0.75rem; color: #34d399;" title="Kirim ke Grup WhatsApp">
-                📢 Kirim WA
+                <svg class="ic"><use href="#ic-megaphone"/></svg> Kirim WA
               </button>
               <button type="button" class="btn btn-secondary" onclick="deleteHistorySpin(<%= item.id %>)" style="padding: 4px 8px; font-size: 0.75rem; color: var(--accent-rose);" title="Hapus Riwayat">
-                🗑️
+                <svg class="ic"><use href="#ic-trash"/></svg>
               </button>
             </td>
           </tr>
@@ -598,7 +601,7 @@
 
 <!-- Toast Container -->
 <div id="spinToast" class="spin-toast">
-  <span id="toastIcon">✅</span>
+  <span id="toastIcon"><svg class="ic"><use href="#ic-check-circle"/></svg></span>
   <span id="toastMsg" style="font-size: 0.88rem; font-weight: 500;">Pesan</span>
 </div>
 
@@ -648,14 +651,14 @@
       btn.style.borderColor = 'rgba(244, 63, 94, 0.4)';
       btn.style.color = '#fda4af';
       btn.style.fontWeight = 'normal';
-      btn.innerText = '👩 Cewek';
+      btn.innerHTML = '<svg class="ic"><use href="#ic-user"/></svg> Cewek';
     } else {
       selectedFemaleNames.add(cleanName);
       btn.style.background = 'linear-gradient(135deg, #f43f5e, #ec4899)';
       btn.style.borderColor = '#f43f5e';
       btn.style.color = '#ffffff';
       btn.style.fontWeight = '700';
-      btn.innerText = '👩✓ Cewek';
+      btn.innerHTML = '<svg class="ic"><use href="#ic-check"/></svg> Cewek';
     }
     document.getElementById('femaleCountBadge').innerText = selectedFemaleNames.size;
     updateEstimatedInfo();
@@ -710,13 +713,13 @@
       btnSize.classList.add('active');
       btnCount.classList.remove('active');
       label.innerText = 'Target Jumlah Orang per Kelompok:';
-      desc.innerHTML = '💡 <strong>Mode Target Anggota:</strong> Mengisi per kelompok sesuai target. Sisa anggota akan otomatis dilebur rata (misal menjadi kelompok berisi 5, 6, atau 7 orang) tanpa menyisakan kelompok kecil.';
+      desc.innerHTML = '<svg class="ic"><use href="#ic-info"/></svg> <strong>Mode Target Anggota:</strong> Mengisi per kelompok sesuai target. Sisa anggota akan otomatis dilebur rata (misal menjadi kelompok berisi 5, 6, atau 7 orang) tanpa menyisakan kelompok kecil.';
       if (parseInt(input.value, 10) < 1) input.value = 5;
     } else {
       btnCount.classList.add('active');
       btnSize.classList.remove('active');
       label.innerText = 'Target Total Jumlah Kelompok:';
-      desc.innerHTML = '💡 <strong>Mode Total Kelompok:</strong> Menentukan jumlah kelompok yang diinginkan (misal 4 kelompok). Seluruh anggota akan dibagikan rata ke sejumlah kelompok tersebut.';
+      desc.innerHTML = '<svg class="ic"><use href="#ic-info"/></svg> <strong>Mode Total Kelompok:</strong> Menentukan jumlah kelompok yang diinginkan (misal 4 kelompok). Seluruh anggota akan dibagikan rata ke sejumlah kelompok tersebut.';
       if (parseInt(input.value, 10) < 1) input.value = 4;
     }
     updateEstimatedInfo();
@@ -748,7 +751,7 @@
 
     let extraNote = '';
     if (isFemaleActive && femaleCount > 0) {
-      extraNote = ` | 🌸 Kelompok 1: ${femaleCount} cewek utuh`;
+      extraNote = ` | Kelompok 1: ${femaleCount} cewek utuh`;
     }
 
     const effectiveTotal = isFemaleActive && femaleCount > 0 ? Math.max(1, total - femaleCount) : total;
@@ -833,7 +836,7 @@
   async function executeSpin() {
     const members = getSelectedMembersList();
     if (members.length < 2) {
-      showToast('⚠️ Minimal pilih 2 anggota mahasiswa untuk diacak.', '#f59e0b');
+      showToast('Minimal pilih 2 anggota mahasiswa untuk diacak.', '#f59e0b');
       return;
     }
 
@@ -898,14 +901,14 @@
           created_at: new Date().toISOString()
         });
 
-        showToast('🎉 Kelompok berhasil diacak dengan rapi!', '#10b981');
+        showToast('Kelompok berhasil diacak dengan rapi!', '#10b981');
       }, 750);
 
     } catch (err) {
       document.getElementById('shufflingState').style.display = 'none';
       document.getElementById('placeholderState').style.display = 'block';
       document.getElementById('btnDoSpin').disabled = false;
-      showToast('❌ Gagal mengacak: ' + err.message, '#f43f5e');
+      showToast('Gagal mengacak: ' + err.message, '#f43f5e');
     }
   }
 
@@ -919,7 +922,7 @@
     const detailBadge = document.getElementById('resDetailBadge');
     let modeText = result.mode === 'size' ? `Target: ${result.targetValue} orang/kelompok` : `Target: ${result.targetValue} kelompok`;
     if (result.hasFemaleGroup) {
-      modeText += ' • 🌸 1 Kelompok Khusus Cewek';
+      modeText += ' • 1 Kelompok Khusus Cewek';
     }
     detailBadge.innerText = modeText;
 
@@ -943,12 +946,14 @@
           <div class="group-member-item">
             <span class="group-num-badge">${mIdx + 1}</span>
             <span style="font-weight: 500;">${name}</span>
-            ${isFemale ? '<span style="font-size: 0.75rem; color: #fda4af; margin-left: auto;">👩</span>' : ''}
+            ${isFemale ? '<span style="font-size: 0.75rem; color: #fda4af; margin-left: auto;"><svg class="ic"><use href="#ic-user"/></svg></span>' : ''}
           </div>
         `;
       });
 
-      const groupLabel = isFemale ? `🌸 KELOMPOK ${g.groupNumber} (KHUSUS CEWEK)` : `🏷️ KELOMPOK ${g.groupNumber}`;
+      const groupLabel = isFemale
+        ? `<svg class="ic"><use href="#ic-users"/></svg> KELOMPOK ${g.groupNumber} (KHUSUS CEWEK)`
+        : `<svg class="ic"><use href="#ic-tag"/></svg> KELOMPOK ${g.groupNumber}`;
       const badgeText = isFemale ? `${g.members.length} Orang (Full Cewek)` : `${g.members.length} Orang`;
 
       card.innerHTML = `
@@ -974,20 +979,20 @@
   // Salin Format WA
   function copyFormattedText() {
     if (!lastFormattedWaText) {
-      showToast('⚠️ Belum ada hasil acak untuk disalin.', '#f59e0b');
+      showToast('Belum ada hasil acak untuk disalin.', '#f59e0b');
       return;
     }
     navigator.clipboard.writeText(lastFormattedWaText).then(() => {
-      showToast('📋 Teks format WhatsApp berhasil disalin!', '#10b981');
+      showToast('Teks format WhatsApp berhasil disalin!', '#10b981');
     }).catch(() => {
-      showToast('❌ Gagal menyalin ke clipboard', '#f43f5e');
+      showToast('Gagal menyalin ke clipboard', '#f43f5e');
     });
   }
 
   // Broadcast ke WA Langsung
   async function broadcastCurrentSpin() {
     if (!lastSpinId) {
-      showToast('⚠️ ID hasil acak tidak ditemukan.', '#f59e0b');
+      showToast('ID hasil acak tidak ditemukan.', '#f59e0b');
       return;
     }
 
@@ -997,19 +1002,19 @@
 
     const btn = document.getElementById('btnBroadcastWa');
     btn.disabled = true;
-    btn.innerHTML = '<span>⏳</span> Mengirim...';
+    btn.innerHTML = '<svg class="ic"><use href="#ic-clock"/></svg> Mengirim...';
 
     try {
       const resp = await fetch(`/api/spin/broadcast/${lastSpinId}`, { method: 'POST' });
       const res = await resp.json();
       if (!res.success) throw new Error(res.message);
 
-      showToast('📢 ' + res.message, '#10b981');
+      showToast(res.message, '#10b981');
     } catch (err) {
-      showToast('❌ ' + err.message, '#f43f5e');
+      showToast(err.message, '#f43f5e');
     } finally {
       btn.disabled = false;
-      btn.innerHTML = '<span>📢</span> Kirim ke WhatsApp';
+      btn.innerHTML = '<svg class="ic"><use href="#ic-megaphone"/></svg> Kirim ke WhatsApp';
     }
   }
 
@@ -1049,7 +1054,7 @@
     renderSpinResult(item.title, lastSpinResult, item.id);
 
     window.scrollTo({ top: 120, behavior: 'smooth' });
-    showToast('👁️ Menampilkan hasil riwayat: ' + item.title, '#06b6d4');
+    showToast('Menampilkan hasil riwayat: ' + item.title, '#06b6d4');
   }
 
   async function broadcastHistorySpin(id) {
@@ -1058,9 +1063,9 @@
       const resp = await fetch(`/api/spin/broadcast/${id}`, { method: 'POST' });
       const res = await resp.json();
       if (!res.success) throw new Error(res.message);
-      showToast('📢 ' + res.message, '#10b981');
+      showToast(res.message, '#10b981');
     } catch (err) {
-      showToast('❌ ' + err.message, '#f43f5e');
+      showToast(err.message, '#f43f5e');
     }
   }
 
@@ -1075,9 +1080,9 @@
       const row = document.getElementById(`historyRow_${id}`);
       if (row) row.remove();
 
-      showToast('🗑️ Riwayat berhasil dihapus.', '#10b981');
+      showToast('Riwayat berhasil dihapus.', '#10b981');
     } catch (err) {
-      showToast('❌ ' + err.message, '#f43f5e');
+      showToast(err.message, '#f43f5e');
     }
   }
 
@@ -1106,13 +1111,13 @@
       <td style="font-size: 0.82rem; color: var(--text-dim);">${item.created_by}</td>
       <td style="text-align: right; white-space: nowrap;">
         <button type="button" class="btn btn-secondary" onclick="viewHistoryDetail(${item.id})" style="padding: 4px 8px; font-size: 0.75rem;">
-          👁️ Tampilkan
+          <svg class="ic"><use href="#ic-eye"/></svg> Tampilkan
         </button>
         <button type="button" class="btn btn-secondary" onclick="broadcastHistorySpin(${item.id})" style="padding: 4px 8px; font-size: 0.75rem; color: #34d399;">
-          📢 Kirim WA
+          <svg class="ic"><use href="#ic-megaphone"/></svg> Kirim WA
         </button>
         <button type="button" class="btn btn-secondary" onclick="deleteHistorySpin(${item.id})" style="padding: 4px 8px; font-size: 0.75rem; color: var(--accent-rose);">
-          🗑️
+          <svg class="ic"><use href="#ic-trash"/></svg>
         </button>
       </td>
     `;
@@ -1123,7 +1128,13 @@
   let toastTimer = null;
   function showToast(msg, color = '#10b981') {
     const toast = document.getElementById('spinToast');
+    const toastIcon = document.getElementById('toastIcon');
     const toastMsg = document.getElementById('toastMsg');
+    if (toastIcon) {
+      const iconId = color === '#f43f5e' ? 'ic-x-circle' : (color === '#f59e0b' ? 'ic-alert' : 'ic-check-circle');
+      toastIcon.style.color = color;
+      toastIcon.innerHTML = `<svg class="ic"><use href="#${iconId}"/></svg>`;
+    }
     toastMsg.innerText = msg;
     toast.style.borderColor = color;
     toast.classList.add('show');

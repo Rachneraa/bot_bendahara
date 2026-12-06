@@ -1,13 +1,13 @@
 <%- include('layout/header', { pageTitle: 'Pesan & Siaran WhatsApp', pageDesc: 'Atur template pengingat kelas dan kirim pengumuman langsung dengan tag seluruh anggota' }) %>
 
 <% if (msgStatus === 'template_saved') { %>
-  <div class="alert alert-success">✅ Template pesan berhasil diperbarui!</div>
+  <div class="alert alert-success"><svg class="ic ic-lg"><use href="#ic-check-circle"/></svg> Template pesan berhasil diperbarui!</div>
 <% } else if (msgStatus === 'settings_saved') { %>
-  <div class="alert alert-success">✅ Pengaturan sistem berhasil disimpan!</div>
+  <div class="alert alert-success"><svg class="ic ic-lg"><use href="#ic-check-circle"/></svg> Pengaturan sistem berhasil disimpan!</div>
 <% } else if (msgStatus === 'broadcast_sent') { %>
-  <div class="alert alert-success">🚀 Siaran pengumuman berhasil dikirim ke grup WhatsApp!</div>
+  <div class="alert alert-success"><svg class="ic ic-lg"><use href="#ic-send"/></svg> Siaran pengumuman berhasil dikirim ke grup WhatsApp!</div>
 <% } else if (msgStatus === 'test_sent') { %>
-  <div class="alert alert-success">🧪 Tes pengingat kelas berhasil dikirim ke grup WhatsApp!</div>
+  <div class="alert alert-success"><svg class="ic ic-lg"><use href="#ic-bolt"/></svg> Tes pengingat kelas berhasil dikirim ke grup WhatsApp!</div>
 <% } %>
 
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 24px;">
@@ -15,7 +15,7 @@
   <div class="glass-card">
     <div class="card-header">
       <h3 class="card-title">
-        <span>📢</span> Kirim Pengumuman Instan
+        <svg class="ic"><use href="#ic-megaphone"/></svg> Kirim Pengumuman Instan
       </h3>
       <span class="badge badge-connected">Live WA</span>
     </div>
@@ -27,9 +27,9 @@
       <div class="form-group">
         <label for="broadcastTarget">Tujuan Pengiriman</label>
         <select id="broadcastTarget" name="target" style="background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: #fff; padding: 10px 14px; border-radius: var(--radius-sm); width: 100%;">
-          <option value="main">👑 Grup Kelas Utama (<%= settings.target_group_jid ? 'Terhubung' : 'Belum diatur' %>)</option>
-          <option value="test">🧪 Grup Testing / Uji Coba (<%= settings.test_group_jid ? 'Terhubung' : 'Belum diatur' %>)</option>
-          <option value="all">🚀 Keduanya (Grup Utama & Grup Testing)</option>
+          <option value="main">Grup Kelas Utama (<%= settings.target_group_jid ? 'Terhubung' : 'Belum diatur' %>)</option>
+          <option value="test">Grup Testing / Uji Coba (<%= settings.test_group_jid ? 'Terhubung' : 'Belum diatur' %>)</option>
+          <option value="all">Keduanya (Grup Utama & Grup Testing)</option>
         </select>
       </div>
 
@@ -47,7 +47,7 @@
       </div>
 
       <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 10px;">
-        🚀 Kirim Siaran ke Grup
+        <svg class="ic"><use href="#ic-send"/></svg> Kirim Siaran ke Grup
       </button>
     </form>
   </div>
@@ -56,7 +56,7 @@
   <div class="glass-card">
     <div class="card-header">
       <h3 class="card-title">
-        <span>⚙️</span> Pengaturan Sistem & Target Grup
+        <svg class="ic"><use href="#ic-settings"/></svg> Pengaturan Sistem & Target Grup
       </h3>
     </div>
     <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 20px;">
@@ -91,7 +91,7 @@
       </div>
 
       <button type="submit" class="btn btn-secondary" style="width: 100%; margin-top: 10px;">
-        💾 Simpan Pengaturan
+        <svg class="ic"><use href="#ic-save"/></svg> Simpan Pengaturan
       </button>
     </form>
   </div>
@@ -101,7 +101,7 @@
 <div class="glass-card">
   <div class="card-header">
     <h3 class="card-title">
-      <span>📝</span> Kustomisasi Template Pengingat Kelas
+      <svg class="ic"><use href="#ic-edit"/></svg> Kustomisasi Template Pengingat Kelas
     </h3>
   </div>
   <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 16px;">
@@ -121,7 +121,7 @@
             <textarea name="content" rows="7" style="font-family: 'JetBrains Mono', monospace; font-size: 0.85rem;" required><%= t.content %></textarea>
           </div>
           <button type="submit" class="btn btn-secondary btn-sm" style="width: 100%;">
-            💾 Simpan Template Ini
+            <svg class="ic"><use href="#ic-save"/></svg> Simpan Template Ini
           </button>
         </form>
 
@@ -130,11 +130,11 @@
             <input type="hidden" name="template_key" value="<%= t.key_name %>">
             <div style="display: flex; gap: 8px;">
               <select name="target" style="padding: 6px 10px; font-size: 0.8rem; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: #fff; border-radius: var(--radius-sm); flex: 1;">
-                <option value="test">🧪 Ke Grup Testing</option>
-                <option value="main">👑 Ke Grup Utama</option>
+                <option value="test">Ke Grup Testing</option>
+                <option value="main">Ke Grup Utama</option>
               </select>
               <button type="submit" class="btn btn-secondary btn-sm" style="border: 1px dashed var(--accent-cyan); color: var(--accent-cyan); white-space: nowrap;" title="Kirim simulasi pesan ini ke grup WA untuk memastikan formatnya sesuai">
-                🧪 Tes Kirim
+                <svg class="ic"><use href="#ic-send"/></svg> Tes Kirim
               </button>
             </div>
           </form>
