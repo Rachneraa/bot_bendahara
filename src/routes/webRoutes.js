@@ -716,27 +716,52 @@ router.post('/members/pay-iuran', requireAuth, async (req, res) => {
 // -------------------------------------------------------------
 // 4. MANAJEMEN JADWAL KULIAH (SCHEDULES) & UJIAN
 // -------------------------------------------------------------
-router.get('/schedules', requireAuth, async (req, res) => {
+// Helper sub-halaman Jadwal (/schedules, /schedules/harian, /schedules/ujian)
+function resolveScheduleRedirect(req, fallbackPath = '/schedules') {
+  const allowed = ['/schedules', '/schedules/harian', '/schedules/ujian'];
+  const fromBody = req.body && typeof req.body.return_to === 'string' ? req.body.return_to.trim() : '';
+  if (allowed.includes(fromBody)) return fromBody;
+  const referer = req.get('referer');
+  if (referer) {
+    try {
+      const p = new URL(referer).pathname;
+      if (allowed.includes(p)) return p;
+    } catch (_) {}
+  }
+  return fallbackPath;
+}
+
+async function renderSchedulesPage(activeTab, req, res) {
   try {
-    const schedules = await jadwalService.getAllSchedules();
-    const sweatWeekConfig = await jadwalService.getSweatWeekConfig();
-    const examSchedules = await jadwalService.getExamSchedules();
+    const [schedules, sweatWeekConfig, examSchedules] = await Promise.all([
+      jadwalService.getAllSchedules(),
+      jadwalService.getSweatWeekConfig(),
+      jadwalService.getExamSchedules()
+    ]);
     const academicCalendar = jadwalService.ACADEMIC_CALENDAR;
     const examPeriod = jadwalService.getExamPeriod();
 
     res.render('schedules', {
       user: req.session.user,
+      activeTab,
+      currentSubPath: activeTab === 'harian' ? '/schedules/harian' : (activeTab === 'ujian' ? '/schedules/ujian' : '/schedules'),
       schedules,
       sweatWeekConfig,
       examSchedules,
       academicCalendar,
       examPeriod,
+      successMsg: req.query.success || null,
+      errorMsg: req.query.error || null,
       formatter
     });
   } catch (err) {
     res.status(500).send('Error: ' + err.message);
   }
-});
+}
+
+router.get('/schedules', requireAuth, (req, res) => renderSchedulesPage('ringkasan', req, res));
+router.get('/schedules/harian', requireAuth, (req, res) => renderSchedulesPage('harian', req, res));
+router.get('/schedules/ujian', requireAuth, (req, res) => renderSchedulesPage('ujian', req, res));
 
 router.post('/schedules/sweat-week/set', requireAuth, async (req, res) => {
   try {
@@ -811,22 +836,26 @@ router.post('/schedules/sweat-week/set', requireAuth, async (req, res) => {
       }
     }
 
-    res.redirect('/schedules?success=' + encodeURIComponent('Pengaturan Minggu Tenang berhasil disimpan!'));
+    const dest = resolveScheduleRedirect(req, '/schedules');
+    res.redirect(dest + '?success=' + encodeURIComponent('Pengaturan Minggu Tenang berhasil disimpan!'));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    const dest = resolveScheduleRedirect(req, '/schedules');
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
 router.post('/schedules/sweat-week/reset', requireAuth, async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules');
   try {
     await jadwalService.resetSweatWeekConfig();
-    res.redirect('/schedules?success=' + encodeURIComponent('Mode Minggu Tenang dinonaktifkan. Jadwal kuliah kembali normal!'));
+    res.redirect(dest + '?success=' + encodeURIComponent('Mode Minggu Tenang dinonaktifkan. Jadwal kuliah kembali normal!'));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
 router.post('/schedules/exams/add', requireAuth, async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/ujian');
   try {
     const { exam_type, course_name, exam_date, start_time, end_time, room, exam_format, notes } = req.body;
     await jadwalService.addExamSchedule({
@@ -839,22 +868,24 @@ router.post('/schedules/exams/add', requireAuth, async (req, res) => {
       exam_format,
       notes
     });
-    res.redirect('/schedules?success=' + encodeURIComponent('Jadwal ujian berhasil ditambahkan!'));
+    res.redirect(dest + '?success=' + encodeURIComponent('Jadwal ujian berhasil ditambahkan!'));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
 router.post('/schedules/exams/delete/:id', requireAuth, async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/ujian');
   try {
     await jadwalService.deleteExamSchedule(req.params.id);
-    res.redirect('/schedules?success=' + encodeURIComponent('Jadwal ujian berhasil dihapus!'));
+    res.redirect(dest + '?success=' + encodeURIComponent('Jadwal ujian berhasil dihapus!'));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
 router.post('/schedules/exams/broadcast', requireAuth, async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/ujian');
   try {
     const { exam_type } = req.body;
     const typeParam = ['uts', 'uas'].includes(exam_type) ? exam_type : null;
@@ -893,13 +924,14 @@ router.post('/schedules/exams/broadcast', requireAuth, async (req, res) => {
       await sendGroupNotification(targetGroupJid, ann, true);
     }
 
-    res.redirect('/schedules?success=' + encodeURIComponent(`Jadwal resmi ${typeTitle} berhasil disiarkan ke grup WhatsApp!`));
+    res.redirect(dest + '?success=' + encodeURIComponent(`Jadwal resmi ${typeTitle} berhasil disiarkan ke grup WhatsApp!`));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
 router.post('/schedules/add', requireAuth, async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     const { day_of_week, start_time, end_time, course_name, lecturer, note } = req.body;
     await jadwalService.addSchedule({
@@ -910,13 +942,14 @@ router.post('/schedules/add', requireAuth, async (req, res) => {
       lecturer,
       note
     });
-    res.redirect('/schedules');
+    res.redirect(dest + '?success=' + encodeURIComponent('Jadwal kuliah berhasil ditambahkan!'));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
 router.post('/schedules/edit/:id', requireAuth, async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     const { id } = req.params;
     const { day_of_week, start_time, end_time, course_name, lecturer, note, is_active } = req.body;
@@ -929,48 +962,52 @@ router.post('/schedules/edit/:id', requireAuth, async (req, res) => {
       note,
       is_active: is_active === '1' || is_active === 'on' || is_active === true
     });
-    res.redirect('/schedules');
+    res.redirect(dest + '?success=' + encodeURIComponent('Jadwal kuliah berhasil diperbarui!'));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
 router.post('/schedules/delete/:id', requireAuth, async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     await jadwalService.deleteSchedule(req.params.id);
-    res.redirect('/schedules');
+    res.redirect(dest + '?success=' + encodeURIComponent('Jadwal kuliah berhasil dihapus!'));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
 router.post('/schedules/toggle/:id', requireAuth, async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     await jadwalService.toggleSchedule(req.params.id);
-    res.redirect('/schedules');
+    res.redirect(dest);
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
 router.post('/schedules/task-note/:id', requireAuth, async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     const { id } = req.params;
     const { temp_note } = req.body;
     await jadwalService.setTempNote(id, temp_note);
-    res.redirect('/schedules?success=' + encodeURIComponent('Catatan tugas/bawaan 1x berhasil disimpan!'));
+    res.redirect(dest + '?success=' + encodeURIComponent('Catatan tugas/bawaan 1x berhasil disimpan!'));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
 router.post('/schedules/task-note/:id/clear', requireAuth, async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     const { id } = req.params;
     await jadwalService.clearTempNote(id);
-    res.redirect('/schedules?success=' + encodeURIComponent('Catatan tugas berhasil dihapus!'));
+    res.redirect(dest + '?success=' + encodeURIComponent('Catatan tugas berhasil dihapus!'));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
@@ -1064,9 +1101,11 @@ router.post('/schedules/status/:id', requireAuth, async (req, res) => {
       }
     }
 
-    res.redirect('/schedules?success=' + encodeURIComponent('Status perkuliahan berhasil diperbarui!'));
+    const dest = resolveScheduleRedirect(req, '/schedules/harian');
+    res.redirect(dest + '?success=' + encodeURIComponent('Status perkuliahan berhasil diperbarui!'));
   } catch (err) {
-    res.redirect('/schedules?error=' + encodeURIComponent(err.message));
+    const dest = resolveScheduleRedirect(req, '/schedules/harian');
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
   }
 });
 
@@ -1082,11 +1121,26 @@ router.get('/messages', requireAuth, async (req, res) => {
       user: req.session.user,
       templates,
       settings,
-      botState,
-      msgStatus: req.query.status || null
+      botState: res.locals.botState || botState,
+      msgStatus: req.query.status || null,
+      errorMsg: req.query.error || null
     });
   } catch (err) {
     res.status(500).send('Error: ' + err.message);
+  }
+});
+
+router.post('/api/messages/preview', requireAuth, async (req, res) => {
+  try {
+    const { message_text } = req.body;
+    const rendered = await messageService.resolveBroadcastVariables(message_text || '', {
+      kasService,
+      jadwalService,
+      formatter
+    });
+    res.json({ success: true, rendered });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 
@@ -1142,13 +1196,19 @@ router.post('/messages/broadcast', requireAuth, async (req, res) => {
       return res.redirect('/messages?error=' + encodeURIComponent('Isi pesan pengumuman tidak boleh kosong.'));
     }
 
+    const renderedText = await messageService.resolveBroadcastVariables(message_text.trim(), {
+      kasService,
+      jadwalService,
+      formatter
+    });
+
     const shouldMention = mention_all === '1' || mention_all === 'on';
 
     if (bridgeService.isBridgeMode()) {
       for (const jid of targetList) {
         await bridgeService.callRemoteBot('/api/bridge/send', 'POST', {
           targetGroupJid: jid,
-          messageText: message_text.trim(),
+          messageText: renderedText,
           mentionAll: shouldMention
         });
       }
@@ -1156,7 +1216,7 @@ router.post('/messages/broadcast', requireAuth, async (req, res) => {
     }
 
     for (const jid of targetList) {
-      await sendGroupNotification(jid, message_text.trim(), shouldMention);
+      await sendGroupNotification(jid, renderedText, shouldMention);
     }
     res.redirect('/messages?status=broadcast_sent');
   } catch (err) {

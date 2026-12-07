@@ -1,68 +1,226 @@
-<%- include('layout/header', { pageTitle: 'Pesan & Siaran WhatsApp', pageDesc: 'Atur template pengingat kelas dan kirim pengumuman langsung dengan tag seluruh anggota' }) %>
+<%- include('layout/header', { pageTitle: 'Siaran', pageDesc: 'Membuat siaran untuk memberi pengumuman di grup' }) %>
 
+<!-- Alerts -->
 <% if (msgStatus === 'template_saved') { %>
-  <div class="alert alert-success"><svg class="ic ic-lg"><use href="#ic-check-circle"/></svg> Template pesan berhasil diperbarui!</div>
+  <div class="alert alert-success" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-check-circle"/></svg>
+    <span>Template pesan berhasil diperbarui!</span>
+  </div>
 <% } else if (msgStatus === 'settings_saved') { %>
-  <div class="alert alert-success"><svg class="ic ic-lg"><use href="#ic-check-circle"/></svg> Pengaturan sistem berhasil disimpan!</div>
+  <div class="alert alert-success" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-check-circle"/></svg>
+    <span>Pengaturan sistem & grup berhasil disimpan!</span>
+  </div>
 <% } else if (msgStatus === 'broadcast_sent') { %>
-  <div class="alert alert-success"><svg class="ic ic-lg"><use href="#ic-send"/></svg> Siaran pengumuman berhasil dikirim ke grup WhatsApp!</div>
+  <div class="alert alert-success" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-send"/></svg>
+    <span>Siaran pengumuman berhasil dikirim ke grup WhatsApp!</span>
+  </div>
 <% } else if (msgStatus === 'test_sent') { %>
-  <div class="alert alert-success"><svg class="ic ic-lg"><use href="#ic-bolt"/></svg> Tes pengingat kelas berhasil dikirim ke grup WhatsApp!</div>
+  <div class="alert alert-success" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-bolt"/></svg>
+    <span>Tes pengingat kelas berhasil dikirim ke grup WhatsApp!</span>
+  </div>
 <% } %>
 
-<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 24px;">
-  <!-- Kolom 1: Siaran Langsung (Live Broadcast) -->
-  <div class="glass-card">
-    <div class="card-header">
-      <h3 class="card-title">
-        <svg class="ic"><use href="#ic-megaphone"/></svg> Kirim Pengumuman Instan
-      </h3>
-      <span class="badge badge-connected">Live WA</span>
-    </div>
-    <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 20px;">
-      Kirim pesan broadcast ke grup target secara langsung dari dashboard web.
-    </p>
+<% if (typeof errorMsg !== 'undefined' && errorMsg) { %>
+  <div class="alert alert-danger" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-alert"/></svg>
+    <span><%= errorMsg %></span>
+  </div>
+<% } %>
 
-    <form action="/messages/broadcast" method="POST">
-      <div class="form-group">
-        <label for="broadcastTarget">Tujuan Pengiriman</label>
-        <select id="broadcastTarget" name="target" style="background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: #fff; padding: 10px 14px; border-radius: var(--radius-sm); width: 100%;">
-          <option value="main">Grup Kelas Utama (<%= settings.target_group_jid ? 'Terhubung' : 'Belum diatur' %>)</option>
-          <option value="test">Grup Testing / Uji Coba (<%= settings.test_group_jid ? 'Terhubung' : 'Belum diatur' %>)</option>
-          <option value="all">Keduanya (Grup Utama & Grup Testing)</option>
+<!-- Baris Info Grup & Tombol Pengaturan -->
+<div class="siaran-top-actions">
+  <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+    <span class="badge <%= settings.target_group_jid ? 'badge-connected' : 'badge-disconnected' %>">
+      <span class="status-dot"></span>
+      Grup Utama: <%= settings.target_group_jid ? 'Terhubung' : 'Belum diatur' %>
+    </span>
+    <span class="badge <%= settings.test_group_jid ? 'badge-waiting' : '' %>" style="<%= !settings.test_group_jid ? 'background: rgba(255,255,255,0.06); color: var(--text-dim); border: 1px solid var(--border-soft);' : '' %>">
+      Grup Testing: <%= settings.test_group_jid ? 'Terhubung' : 'Belum diatur' %>
+    </span>
+  </div>
+
+  <button type="button" onclick="openModal('modalBotSettings')" class="btn btn-secondary btn-sm" style="padding: 8px 14px;">
+    <svg class="ic"><use href="#ic-settings"/></svg> Pengaturan Grup & Bot
+  </button>
+</div>
+
+<!-- Workspace 2 Kolom -->
+<div class="siaran-grid">
+  <!-- KOLOM KIRI: Editor Pesan Siaran -->
+  <div class="glass-card siaran-card">
+    <form action="/messages/broadcast" method="POST" id="broadcastForm" class="siaran-card" style="gap: 16px;">
+      <div class="siaran-card-header">
+        <h2 style="font-size: 1.15rem; font-weight: 700; color: #fff;">Pesan</h2>
+        <select id="broadcastTarget" name="target" class="kas-select" style="min-width: 185px; font-size: 0.84rem;" aria-label="Tujuan Pengiriman">
+          <option value="main">Grup Kelas Utama</option>
+          <option value="test">Grup Testing / Uji Coba</option>
+          <option value="all">Keduanya (Utama & Testing)</option>
         </select>
       </div>
 
-      <div class="form-group">
-        <label for="broadcastText">Isi Pengumuman / Pesan</label>
-        <textarea id="broadcastText" name="message_text" rows="5" placeholder="Tuliskan isi pengumuman kelas di sini..." required></textarea>
+      <div class="siaran-editor-split">
+        <textarea
+          id="broadcastText"
+          name="message_text"
+          class="siaran-textarea"
+          placeholder="Tulis pengumuman di sini, atau klik variabel di panel kanan (misal: Jadwal Hari Ini, Saldo Kas)..."
+          required
+        ></textarea>
+
+        <div class="siaran-toolbox">
+          <!-- Formatting Toolbar WhatsApp -->
+          <div class="siaran-tool-panel">
+            <div class="siaran-toolbar-grid">
+              <button type="button" class="siaran-fmt-btn" onclick="wrapBroadcastFormat('*', '*')" title="Tebal (Bold WhatsApp)"><strong>B</strong></button>
+              <button type="button" class="siaran-fmt-btn" onclick="wrapBroadcastFormat('_', '_')" title="Miring (Italic WhatsApp)"><em>I</em></button>
+              <button type="button" class="siaran-fmt-btn" onclick="wrapBroadcastFormat('~', '~')" title="Coret (Strikethrough)"><s>S</s></button>
+              <button type="button" class="siaran-fmt-btn" onclick="wrapBroadcastFormat('```', '```')" title="Monospace">&lt;/&gt;</button>
+              <button type="button" class="siaran-fmt-btn" onclick="prefixBroadcastLine('• ')" title="Bullet List">•</button>
+              <button type="button" class="siaran-fmt-btn" onclick="prefixBroadcastLine('1. ')" title="Daftar Bernomor">1.</button>
+              <button type="button" class="siaran-fmt-btn" onclick="prefixBroadcastLine('> ')" title="Kutipan">&gt;</button>
+              <button type="button" class="siaran-fmt-btn" onclick="insertAtBroadcastCursor('\n━━━━━━━━━━━━━━━\n')" title="Garis Pemisah">—</button>
+            </div>
+
+            <div class="siaran-quick-box">
+              <button type="button" class="siaran-preview-btn" onclick="openBroadcastPreview()">
+                <svg class="ic"><use href="#ic-eye"/></svg> Preview Pesan
+              </button>
+
+              <div class="siaran-mini-actions">
+                <button type="button" class="siaran-mini-btn" onclick="saveBroadcastDraft()" title="Simpan draft di browser">
+                  <svg class="ic"><use href="#ic-save"/></svg>
+                </button>
+                <button type="button" class="siaran-mini-btn" onclick="copyBroadcastText()" title="Salin teks pesan">
+                  <svg class="ic"><use href="#ic-copy"/></svg>
+                </button>
+                <button type="button" class="siaran-mini-btn" onclick="clearBroadcastText()" title="Bersihkan kotak pesan">
+                  <svg class="ic"><use href="#ic-trash"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tag Everyone Checkbox -->
+          <label class="siaran-mention-box" for="mentionAll">
+            <input type="checkbox" id="mentionAll" name="mention_all" value="1" checked>
+            <span class="siaran-mention-label">Tag Seluruh Anggota Grup (@everyone)</span>
+          </label>
+        </div>
       </div>
 
-      <div class="form-group" style="flex-direction: row; align-items: center; gap: 10px; background: rgba(99, 102, 241, 0.1); padding: 12px; border-radius: var(--radius-md); border: 1px solid rgba(99, 102, 241, 0.25);">
-        <input type="checkbox" id="mentionAll" name="mention_all" value="1" checked style="width: auto;">
-        <label for="mentionAll" style="margin: 0; cursor: pointer; color: #fff;">
-          <strong>Tag Seluruh Anggota Grup (@everyone)</strong><br>
-          <span style="font-size: 0.78rem; color: var(--text-muted);">Semua anggota dalam grup target akan menerima notifikasi tag.</span>
-        </label>
-      </div>
-
-      <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 10px;">
-        <svg class="ic"><use href="#ic-send"/></svg> Kirim Siaran ke Grup
+      <button type="submit" class="siaran-pill-btn" id="btnSubmitBroadcast">
+        KIRIM
       </button>
     </form>
   </div>
 
-  <!-- Kolom 2: Pengaturan Grup & Bot -->
-  <div class="glass-card">
-    <div class="card-header">
-      <h3 class="card-title">
-        <svg class="ic"><use href="#ic-settings"/></svg> Pengaturan Sistem & Target Grup
-      </h3>
-    </div>
-    <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 20px;">
-      Konfigurasi grup WhatsApp kelas utama dan grup testing untuk uji coba.
-    </p>
+  <!-- KOLOM KANAN: Variabel Dinamis + Kustomisasi Template -->
+  <div class="siaran-right-col">
+    <!-- Panel Variabel Dinamis -->
+    <div class="glass-card" style="padding: 18px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px;">
+        <span style="font-size: 0.82rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em;">
+          Sisipkan Variabel Dinamis
+        </span>
+        <span style="font-size: 0.74rem; color: var(--text-dim);">Klik untuk sisipkan</span>
+      </div>
 
+      <div class="siaran-chips-wrap">
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{jadwal_hari_ini}', this)"><svg class="ic"><use href="#ic-calendar"/></svg> Jadwal Hari Ini</button>
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{jadwal_besok}', this)"><svg class="ic"><use href="#ic-calendar"/></svg> Jadwal Besok</button>
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{jadwal_minggu_ini}', this)"><svg class="ic"><use href="#ic-list"/></svg> Jadwal Minggu Ini</button>
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{jadwal_ujian}', this)"><svg class="ic"><use href="#ic-graduation"/></svg> Jadwal Ujian</button>
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{tugas_aktif}', this)"><svg class="ic"><use href="#ic-pin"/></svg> Tugas Aktif</button>
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{saldo_kas}', this)"><svg class="ic"><use href="#ic-gem"/></svg> Saldo Kas</button>
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{iuran_bulan_ini}', this)"><svg class="ic"><use href="#ic-dollar"/></svg> Iuran Bulan Ini</button>
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{belum_bayar}', this)"><svg class="ic"><use href="#ic-alert"/></svg> Belum Bayar</button>
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{pengeluaran_terakhir}', this)"><svg class="ic"><use href="#ic-arrow-up"/></svg> Pengeluaran Terakhir</button>
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{hari_ini}', this)"><svg class="ic"><use href="#ic-clock"/></svg> Hari & Tanggal</button>
+        <button type="button" class="siaran-chip" onclick="insertBroadcastVar('{jumlah_mahasiswa}', this)"><svg class="ic"><use href="#ic-users"/></svg> Total Mahasiswa</button>
+      </div>
+    </div>
+
+    <!-- Panel Kustomisasi Template Pengingat Kelas -->
+    <div style="display: flex; flex-direction: column; gap: 12px;">
+      <div class="siaran-templates-heading">
+        <svg class="ic"><use href="#ic-edit"/></svg>
+        <span>Kustomisasi Template Pengingat Kelas</span>
+      </div>
+
+      <div class="siaran-templates-list">
+        <% templates.forEach((t, idx) => { %>
+          <div class="siaran-template-card">
+            <div class="siaran-template-top">
+              <div>
+                <div class="siaran-template-title"><%= t.title %></div>
+                <div style="font-size: 0.72rem; color: var(--text-dim);">Key: <code><%= t.key_name %></code></div>
+              </div>
+
+              <div style="display: flex; gap: 6px; align-items: center;">
+                <% if (t.key_name !== 'broadcast_default') { %>
+                  <form action="/messages/test-reminder" method="POST" style="margin: 0;">
+                    <input type="hidden" name="template_key" value="<%= t.key_name %>">
+                    <input type="hidden" name="target" value="test">
+                    <button type="submit" class="btn btn-secondary btn-sm" style="padding: 5px 9px; font-size: 0.74rem;" title="Kirim simulasi ke Grup Testing">
+                      <svg class="ic"><use href="#ic-send"/></svg> Tes
+                    </button>
+                  </form>
+                <% } %>
+                <button type="button" onclick="saveTemplateForm('tplForm_<%= idx %>')" class="btn btn-secondary btn-sm" style="padding: 5px 9px; font-size: 0.74rem;" title="Simpan perubahan template ke database">
+                  <svg class="ic"><use href="#ic-save"/></svg> Simpan
+                </button>
+              </div>
+            </div>
+
+            <form action="/messages/template/update" method="POST" id="tplForm_<%= idx %>" style="display: flex; flex-direction: column; gap: 10px;">
+              <input type="hidden" name="key_name" value="<%= t.key_name %>">
+              <input type="hidden" name="title" value="<%= t.title %>">
+              <textarea
+                name="content"
+                id="tplContent_<%= idx %>"
+                class="siaran-tpl-textarea"
+                required
+              ><%= t.content %></textarea>
+
+              <button type="button" class="siaran-pill-btn" style="height: 38px; font-size: 0.8rem;" onclick="useTemplateIntoBroadcast('tplContent_<%= idx %>')">
+                <svg class="ic"><use href="#ic-save"/></svg> GUNAKAN TEMPLATE INI
+              </button>
+            </form>
+          </div>
+        <% }) %>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Preview Pesan Siaran -->
+<div class="modal-overlay" id="modalPreviewBroadcast">
+  <div class="modal-content" style="max-width: 560px;">
+    <div class="card-header">
+      <h3 class="card-title"><svg class="ic"><use href="#ic-eye"/></svg> Preview Pesan Siaran</h3>
+      <button type="button" onclick="closeModal('modalPreviewBroadcast')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
+    <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 12px;">
+      Hasil teks di bawah sudah mengisi semua variabel dinamis (<code>{jadwal_hari_ini}</code>, <code>{saldo_kas}</code>, dll.) sesuai data database saat ini:
+    </p>
+    <div id="previewBroadcastContent" class="siaran-preview-box">Memuat pratinjau...</div>
+    <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px;">
+      <button type="button" onclick="copyPreviewText()" class="btn btn-secondary btn-sm"><svg class="ic"><use href="#ic-copy"/></svg> Salin Hasil</button>
+      <button type="button" onclick="closeModal('modalPreviewBroadcast')" class="btn btn-primary btn-sm">Tutup</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Pengaturan Sistem & Target Grup -->
+<div class="modal-overlay" id="modalBotSettings">
+  <div class="modal-content" style="max-width: 520px;">
+    <div class="card-header">
+      <h3 class="card-title"><svg class="ic"><use href="#ic-settings"/></svg> Pengaturan Sistem & Target Grup</h3>
+      <button type="button" onclick="closeModal('modalBotSettings')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
     <form action="/messages/settings/update" method="POST">
       <div class="form-group">
         <label for="targetGroup">ID Grup WhatsApp Utama (JID)</label>
@@ -86,62 +244,164 @@
       </div>
 
       <div class="form-group">
-        <label for="weeklyAmount">Nominal Iuran Mingguan Standar (Rp)</label>
+        <label for="weeklyAmount">Nominal Iuran Bulanan Standar (Rp)</label>
         <input type="number" id="weeklyAmount" name="weekly_dues_amount" value="<%= settings.weekly_dues_amount || '10000' %>">
       </div>
 
-      <button type="submit" class="btn btn-secondary" style="width: 100%; margin-top: 10px;">
-        <svg class="ic"><use href="#ic-save"/></svg> Simpan Pengaturan
-      </button>
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" onclick="closeModal('modalBotSettings')" class="btn btn-secondary">Batal</button>
+        <button type="submit" class="btn btn-primary"><svg class="ic"><use href="#ic-save"/></svg> Simpan Pengaturan</button>
+      </div>
     </form>
   </div>
 </div>
 
-<!-- Editor Template Pesan Pengingat -->
-<div class="glass-card">
-  <div class="card-header">
-    <h3 class="card-title">
-      <svg class="ic"><use href="#ic-edit"/></svg> Kustomisasi Template Pengingat Kelas
-    </h3>
-  </div>
-  <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 16px;">
-    Gunakan tag variabel: <code>{matkul}</code>, <code>{dosen}</code>, <code>{jam}</code>, <code>{lokasi}</code>, <code>{tugas}</code>, <code>{note}</code>, <code>{hari}</code> untuk mengisi data secara otomatis saat notifikasi dikirim.
-  </p>
+<script>
+  const DRAFT_KEY = 'chika_siaran_draft_v1';
+  const broadcastArea = document.getElementById('broadcastText');
 
-  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 20px;">
-    <% templates.forEach(t => { %>
-      <div style="background: rgba(0, 0, 0, 0.25); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 18px;">
-        <h4 style="font-size: 1rem; margin-bottom: 4px; color: var(--accent-primary);"><%= t.title %></h4>
-        <p style="font-size: 0.78rem; color: var(--text-dim); margin-bottom: 14px;">Key: <code><%= t.key_name %></code></p>
+  // Pulihkan draft lokal jika textarea masih kosong
+  if (broadcastArea && !broadcastArea.value) {
+    try {
+      const savedDraft = localStorage.getItem(DRAFT_KEY);
+      if (savedDraft) broadcastArea.value = savedDraft;
+    } catch (_) {}
+  }
 
-        <form action="/messages/template/update" method="POST">
-          <input type="hidden" name="key_name" value="<%= t.key_name %>">
-          <input type="hidden" name="title" value="<%= t.title %>">
-          <div class="form-group">
-            <textarea name="content" rows="7" style="font-family: 'JetBrains Mono', monospace; font-size: 0.85rem;" required><%= t.content %></textarea>
-          </div>
-          <button type="submit" class="btn btn-secondary btn-sm" style="width: 100%;">
-            <svg class="ic"><use href="#ic-save"/></svg> Simpan Template Ini
-          </button>
-        </form>
+  if (broadcastArea) {
+    broadcastArea.addEventListener('input', () => {
+      try {
+        localStorage.setItem(DRAFT_KEY, broadcastArea.value);
+      } catch (_) {}
+    });
+  }
 
-        <% if (t.key_name !== 'broadcast_default') { %>
-          <form action="/messages/test-reminder" method="POST" style="margin-top: 8px;">
-            <input type="hidden" name="template_key" value="<%= t.key_name %>">
-            <div style="display: flex; gap: 8px;">
-              <select name="target" style="padding: 6px 10px; font-size: 0.8rem; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: #fff; border-radius: var(--radius-sm); flex: 1;">
-                <option value="test">Ke Grup Testing</option>
-                <option value="main">Ke Grup Utama</option>
-              </select>
-              <button type="submit" class="btn btn-secondary btn-sm" style="border: 1px dashed var(--accent-cyan); color: var(--accent-cyan); white-space: nowrap;" title="Kirim simulasi pesan ini ke grup WA untuk memastikan formatnya sesuai">
-                <svg class="ic"><use href="#ic-send"/></svg> Tes Kirim
-              </button>
-            </div>
-          </form>
-        <% } %>
-      </div>
-    <% }) %>
-  </div>
-</div>
+  function insertAtBroadcastCursor(snippet) {
+    if (!broadcastArea) return;
+    const start = broadcastArea.selectionStart ?? broadcastArea.value.length;
+    const end = broadcastArea.selectionEnd ?? broadcastArea.value.length;
+    const before = broadcastArea.value.slice(0, start);
+    const after = broadcastArea.value.slice(end);
+    broadcastArea.value = before + snippet + after;
+    const nextPos = start + snippet.length;
+    broadcastArea.focus();
+    broadcastArea.setSelectionRange(nextPos, nextPos);
+    broadcastArea.dispatchEvent(new Event('input'));
+  }
+
+  function insertBroadcastVar(tag, btn) {
+    insertAtBroadcastCursor(tag);
+    if (btn) {
+      btn.classList.add('is-inserted');
+      setTimeout(() => btn.classList.remove('is-inserted'), 550);
+    }
+  }
+
+  function wrapBroadcastFormat(prefix, suffix) {
+    if (!broadcastArea) return;
+    const start = broadcastArea.selectionStart ?? broadcastArea.value.length;
+    const end = broadcastArea.selectionEnd ?? broadcastArea.value.length;
+    const selected = broadcastArea.value.slice(start, end) || 'teks';
+    const wrapped = prefix + selected + suffix;
+    broadcastArea.setRangeText(wrapped, start, end, 'select');
+    broadcastArea.focus();
+    broadcastArea.dispatchEvent(new Event('input'));
+  }
+
+  function prefixBroadcastLine(prefix) {
+    if (!broadcastArea) return;
+    const start = broadcastArea.selectionStart ?? broadcastArea.value.length;
+    const before = broadcastArea.value.slice(0, start);
+    const needNewline = before.length > 0 && !before.endsWith('\n');
+    insertAtBroadcastCursor((needNewline ? '\n' : '') + prefix);
+  }
+
+  function useTemplateIntoBroadcast(textareaId) {
+    const tplEl = document.getElementById(textareaId);
+    if (!tplEl || !broadcastArea) return;
+    const tplText = tplEl.value || '';
+    const current = broadcastArea.value.trim();
+
+    if (/\{pesan\}/i.test(tplText) && current && !/\{pesan\}/i.test(current)) {
+      broadcastArea.value = tplText.replace(/\{pesan\}/gi, current);
+    } else {
+      broadcastArea.value = tplText;
+    }
+    broadcastArea.focus();
+    broadcastArea.dispatchEvent(new Event('input'));
+  }
+
+  function saveTemplateForm(formId) {
+    const f = document.getElementById(formId);
+    if (f) f.submit();
+  }
+
+  function saveBroadcastDraft() {
+    if (!broadcastArea) return;
+    try {
+      localStorage.setItem(DRAFT_KEY, broadcastArea.value);
+      alert('Draft pesan tersimpan di browser.');
+    } catch (_) {}
+  }
+
+  function copyBroadcastText() {
+    if (!broadcastArea || !broadcastArea.value.trim()) return;
+    navigator.clipboard.writeText(broadcastArea.value).then(() => {
+      alert('Teks pesan berhasil disalin.');
+    }).catch(() => {});
+  }
+
+  function clearBroadcastText() {
+    if (!broadcastArea) return;
+    if (broadcastArea.value.trim() && !confirm('Kosongkan kotak pesan siaran?')) return;
+    broadcastArea.value = '';
+    try { localStorage.removeItem(DRAFT_KEY); } catch (_) {}
+    broadcastArea.focus();
+  }
+
+  async function openBroadcastPreview() {
+    const previewEl = document.getElementById('previewBroadcastContent');
+    if (!broadcastArea || !previewEl) return;
+    const raw = broadcastArea.value.trim();
+    if (!raw) {
+      previewEl.textContent = '(Kotak pesan masih kosong)';
+      openModal('modalPreviewBroadcast');
+      return;
+    }
+    previewEl.textContent = 'Memuat pratinjau dari database...';
+    openModal('modalPreviewBroadcast');
+    try {
+      const res = await fetch('/api/messages/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message_text: raw })
+      });
+      const data = await res.json();
+      previewEl.textContent = data.success ? data.rendered : ('Gagal memuat preview: ' + (data.message || 'Error'));
+    } catch (err) {
+      previewEl.textContent = 'Gagal memuat preview: ' + err.message;
+    }
+  }
+
+  function copyPreviewText() {
+    const previewEl = document.getElementById('previewBroadcastContent');
+    if (!previewEl) return;
+    navigator.clipboard.writeText(previewEl.textContent).then(() => {
+      alert('Hasil preview berhasil disalin.');
+    }).catch(() => {});
+  }
+
+  const broadcastForm = document.getElementById('broadcastForm');
+  if (broadcastForm) {
+    broadcastForm.addEventListener('submit', () => {
+      const btn = document.getElementById('btnSubmitBroadcast');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'MENGIRIM...';
+      }
+      try { localStorage.removeItem(DRAFT_KEY); } catch (_) {}
+    });
+  }
+</script>
 
 <%- include('layout/footer') %>

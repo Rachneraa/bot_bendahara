@@ -150,6 +150,145 @@ export function buildDailyScheduleMessage(templateStr, schedules, dayName) {
   return rendered;
 }
 
+/**
+ * Mengubah tag variabel siaran dinamis ({jadwal_hari_ini}, {saldo_kas}, dll.)
+ * menjadi teks nyata dari database secara lazy (hanya query jika tag dipakai).
+ */
+export async function resolveBroadcastVariables(rawText, { kasService, jadwalService, formatter }) {
+  if (!rawText || typeof rawText !== 'string') return '';
+  let text = rawText;
+
+  const has = (tag) => new RegExp(`\\{${tag}\\}`, 'i').test(text);
+  const replaceTag = (tag, value) => {
+    text = text.replace(new RegExp(`\\{${tag}\\}`, 'gi'), String(value ?? '-'));
+  };
+
+  if (has('hari_ini')) {
+    replaceTag('hari_ini', formatter.formatDateIndo(new Date()));
+  }
+
+  if (has('jumlah_mahasiswa')) {
+    const members = await kasService.getMembers(true);
+    replaceTag('jumlah_mahasiswa', `${members.length} Mahasiswa`);
+  }
+
+  if (has('jadwal_hari_ini')) {
+    const todayDay = formatter.getIndonesianDayName(new Date());
+    const schedules = await jadwalService.getTodaySchedules(todayDay);
+    const header = `📅 *JADWAL HARI INI (${todayDay.toUpperCase()})*\n\n`;
+    const body = buildDailyScheduleMessage('{daftar_jadwal}', schedules, todayDay);
+    replaceTag('jadwal_hari_ini', header + body);
+  }
+
+  if (has('jadwal_besok')) {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowDay = formatter.getIndonesianDayName(tomorrow);
+    const schedules = await jadwalService.getTodaySchedules(tomorrowDay);
+    const header = `📅 *JADWAL BESOK (${tomorrowDay.toUpperCase()})*\n\n`;
+    const body = buildDailyScheduleMessage('{daftar_jadwal}', schedules, tomorrowDay);
+    replaceTag('jadwal_besok', header + body);
+  }
+
+  if (has('jadwal_minggu_ini')) {
+    const all = await jadwalService.getAllSchedules(true);
+    if (!all || all.length === 0) {
+      replaceTag('jadwal_minggu_ini', '_Belum ada jadwal kuliah aktif._');
+    } else {
+      const byDay = new Map();
+      for (const s of all) {
+        const d = (s.day_of_week || 'lainnya').toUpperCase();
+        if (!byDay.has(d)) byDay.set(d, []);
+        byDay.get(d).push(s);
+      }
+      const blocks = [];
+      for (const [day, list] of byDay.entries()) {
+        const lines = list.map(s =>
+          `• *${s.course_name}* (${formatTime(s.start_time)}-${formatTime(s.end_time)} WIB)${s.note ? ` — ${s.note}` : ''}`
+        ).join('\n');
+        blocks.push(`*${day}*\n${lines}`);
+      }
+      replaceTag('jadwal_minggu_ini', blocks.join('\n\n'));
+    }
+  }
+
+  if (has('jadwal_ujian')) {
+    const exams = await jadwalService.getExamSchedules(null, true);
+    if (!exams || exams.length === 0) {
+      replaceTag('jadwal_ujian', '_Belum ada jadwal ujian aktif._');
+    } else {
+      const lines = exams.map((ex, i) => {
+        const dateStr = formatter.formatDateIndo(new Date(ex.exam_date));
+        return `${i + 1}. *[${(ex.exam_type || 'ujian').toUpperCase()}] ${ex.course_name}*\n   🗓️ ${dateStr} (${formatTime(ex.start_time)}-${formatTime(ex.end_time)} WIB)\n   📍 ${ex.room} (${ex.exam_format || 'Tatap Muka'})${ex.notes ? `\n   📌 ${ex.notes}` : ''}`;
+      }).join('\n\n');
+      replaceTag('jadwal_ujian', lines);
+    }
+  }
+
+  if (has('tugas_aktif')) {
+    const all = await jadwalService.getAllSchedules(true);
+    const withTasks = (all || []).filter(s => s.temp_note && s.temp_note.trim());
+    if (withTasks.length === 0) {
+      replaceTag('tugas_aktif', '_Tidak ada catatan tugas aktif saat ini._');
+    } else {
+      const lines = withTasks.map((s, i) =>
+        `${i + 1}. *${s.course_name}* (${(s.day_of_week || '').toUpperCase()}): ${s.temp_note.trim()}`
+      ).join('\n');
+      replaceTag('tugas_aktif', lines);
+    }
+  }
+
+  if (has('saldo_kas')) {
+    const summary = await kasService.getSaldoSummary();
+    replaceTag('saldo_kas', formatter.formatRupiah(summary.saldo));
+  }
+
+  let cachedMonthly = null;
+  const getMonthly = async () => {
+    if (!cachedMonthly) {
+      const period = await kasService.getActiveKasPeriod();
+      cachedMonthly = await kasService.getMonthlyStatus(period.month, period.year);
+    }
+    return cachedMonthly;
+  };
+
+  if (has('iuran_bulan_ini')) {
+    const st = await getMonthly();
+    const collected = (st.all || []).reduce((acc, m) => acc + Number(m.allocated || 0), 0);
+    replaceTag(
+      'iuran_bulan_ini',
+      `Bulan *${st.monthName} ${st.year}*: *${st.totalPaid}/${st.totalMembers}* Lunas${st.totalPartial > 0 ? `, ${st.totalPartial} Cicil` : ''}, ${st.totalUnpaid} Belum (Terkumpul: ${formatter.formatRupiah(collected)})`
+    );
+  }
+
+  if (has('belum_bayar')) {
+    const st = await getMonthly();
+    const pending = [...(st.partial || []), ...(st.unpaid || [])];
+    if (pending.length === 0) {
+      replaceTag('belum_bayar', `🎉 Semua mahasiswa sudah lunas untuk bulan ${st.monthName} ${st.year}!`);
+    } else {
+      const lines = pending.map((m, i) =>
+        `${i + 1}. ${m.name}${m.status === 'cicil' ? ` (kurang ${formatter.formatRupiah(m.remaining)})` : ''}`
+      ).join('\n');
+      replaceTag('belum_bayar', `*Daftar Belum Lunas (${st.monthName} ${st.year}):*\n${lines}`);
+    }
+  }
+
+  if (has('pengeluaran_terakhir')) {
+    const expenses = await kasService.getRecentExpenses(5);
+    if (!expenses || expenses.length === 0) {
+      replaceTag('pengeluaran_terakhir', '_Belum ada pengeluaran tercatat._');
+    } else {
+      const lines = expenses.map((e, i) =>
+        `${i + 1}. ${e.description || 'Pengeluaran'} — *-${formatter.formatRupiah(e.amount)}*`
+      ).join('\n');
+      replaceTag('pengeluaran_terakhir', lines);
+    }
+  }
+
+  return text;
+}
+
 export default {
   getTemplates,
   getTemplate,
@@ -159,5 +298,6 @@ export default {
   setSetting,
   renderTemplate,
   buildReminderMessage,
-  buildDailyScheduleMessage
+  buildDailyScheduleMessage,
+  resolveBroadcastVariables
 };

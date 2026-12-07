@@ -90,14 +90,19 @@
   </div>
 
   <div class="kas-section-tools">
-    <div class="kas-status-summary">
-      <strong style="color: #4ade80;"><%= monthlyStatus.totalPaid %> Lunas</strong>
-      <span>•</span>
-      <% if (monthlyStatus.totalPartial > 0) { %>
-        <strong style="color: #fbbf24;"><%= monthlyStatus.totalPartial %> Cicil</strong>
-        <span>•</span>
-      <% } %>
-      <strong style="color: #f87171;"><%= monthlyStatus.totalUnpaid %> Belum</strong>
+    <div class="kas-status-filters" role="group" aria-label="Filter status pembayaran kas">
+      <button type="button" class="kas-filter-pill active" onclick="setKasStatusFilter('all', this)">
+        Semua (<%= monthlyStatus.totalMembers %>)
+      </button>
+      <button type="button" class="kas-filter-pill is-paid" onclick="setKasStatusFilter('paid', this)">
+        <svg class="ic"><use href="#ic-check"/></svg> Sudah Bayar (<%= monthlyStatus.totalPaid %>)
+      </button>
+      <button type="button" class="kas-filter-pill is-partial" onclick="setKasStatusFilter('partial', this)">
+        <svg class="ic"><use href="#ic-clock"/></svg> Cicil (<%= monthlyStatus.totalPartial %>)
+      </button>
+      <button type="button" class="kas-filter-pill is-unpaid" onclick="setKasStatusFilter('unpaid', this)">
+        <svg class="ic"><use href="#ic-x"/></svg> Belum (<%= monthlyStatus.totalUnpaid %>)
+      </button>
     </div>
     <div style="position: relative; display: inline-flex; align-items: center;">
       <svg class="ic" style="position: absolute; left: 11px; color: var(--text-dim); pointer-events: none;"><use href="#ic-search"/></svg>
@@ -106,7 +111,7 @@
         id="kasStudentSearch"
         class="kas-search-input"
         style="padding-left: 32px;"
-        oninput="filterKasStudents(this.value)"
+        oninput="applyKasFilters()"
         placeholder="Cari nama / NIM..."
         aria-label="Cari mahasiswa"
       >
@@ -139,8 +144,9 @@
           <% studentRows.forEach((m, idx) => {
                const isLunas = m.status === 'lunas';
                const isCicil = m.status === 'cicil';
+               const rowStatus = isLunas ? 'paid' : (isCicil ? 'partial' : 'unpaid');
           %>
-            <tr class="kas-student-row" data-search="<%= (m.name + ' ' + (m.nim || '')).toLowerCase() %>">
+            <tr class="kas-student-row" data-status="<%= rowStatus %>" data-search="<%= (m.name + ' ' + (m.nim || '')).toLowerCase() %>">
               <td><%= idx + 1 %></td>
               <td>
                 <strong style="color: #fff;"><%= m.name %></strong>
@@ -195,6 +201,11 @@
             </tr>
           <% }) %>
         <% } %>
+        <tr id="kasFilterEmptyRow" style="display: none;">
+          <td colspan="5" style="text-align: center; padding: 30px; color: var(--text-dim);">
+            Tidak ada mahasiswa yang cocok dengan filter ini.
+          </td>
+        </tr>
       </tbody>
     </table>
   </div>
@@ -517,12 +528,31 @@
     }
   }
 
-  function filterKasStudents(query) {
-    const q = (query || '').toLowerCase().trim();
+  let activeKasStatusFilter = 'all';
+
+  function setKasStatusFilter(status, btn) {
+    activeKasStatusFilter = status || 'all';
+    document.querySelectorAll('.kas-filter-pill').forEach(p => p.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    applyKasFilters();
+  }
+
+  function applyKasFilters() {
+    const q = (document.getElementById('kasStudentSearch')?.value || '').toLowerCase().trim();
+    let visibleCount = 0;
     document.querySelectorAll('.kas-student-row').forEach(row => {
       const text = row.getAttribute('data-search') || '';
-      row.style.display = (!q || text.includes(q)) ? '' : 'none';
+      const rowStatus = row.getAttribute('data-status') || '';
+      const matchText = !q || text.includes(q);
+      const matchStatus = activeKasStatusFilter === 'all' || rowStatus === activeKasStatusFilter;
+      const show = matchText && matchStatus;
+      row.style.display = show ? '' : 'none';
+      if (show) visibleCount++;
     });
+    const emptyRow = document.getElementById('kasFilterEmptyRow');
+    if (emptyRow) {
+      emptyRow.style.display = visibleCount === 0 ? '' : 'none';
+    }
   }
 
   function openQuickKasAction(btn) {
