@@ -6,12 +6,49 @@ import aiService from '../services/aiService.js';
 import * as integrationService from '../services/integrationService.js';
 import formatter from '../utils/formatter.js';
 import { getCachedGroupMetadata } from './adminHandler.js';
-import { downloadImageFromMessage } from './baileys.js';
+import { downloadImageFromMessage, downloadDocumentFromQuotedMessage } from './baileys.js';
 
 export const PAN_COOLDOWN_MS = 10_000;
 let lastPanUsedAt = 0;
 let lastLiveLmsScanAt = 0;
 export const recentLmsListReplies = new Map();
+export const recentLmsDocs = new Map();
+
+export function recordSentLmsDoc(stanzaId, meta) {
+  if (!stanzaId || !meta) return;
+  recentLmsDocs.set(stanzaId, {
+    ...meta,
+    createdAt: Date.now()
+  });
+  if (recentLmsDocs.size > 60) {
+    const oldest = recentLmsDocs.keys().next().value;
+    if (oldest) recentLmsDocs.delete(oldest);
+  }
+}
+
+export function isTrackedLmsDoc(stanzaId) {
+  if (!stanzaId) return false;
+  const entry = recentLmsDocs.get(stanzaId);
+  if (!entry) return false;
+  if (Date.now() - entry.createdAt > 24 * 60 * 60 * 1000) {
+    recentLmsDocs.delete(stanzaId);
+    return false;
+  }
+  return true;
+}
+
+export function isSubstantiveMaterialQuestion(text = '') {
+  const clean = String(text || '').trim().toLowerCase();
+  if (!clean || clean.length < 4) return false;
+  if (/^(makasih|terima\s*kasih|thanks?|thx|ok|oke|okay|siap|mantap|sip|baik|noted|done|yay+|haha+|wkwk+)[\s!.?]*$/i.test(clean)) {
+    return false;
+  }
+  if (clean.includes('?')) return true;
+  if (/\b(jelas(?:in|kan)|maksud(?:nya)?|rangkum(?:in|kan)?|ringkas(?:in|kan)?|apa(?:kah)?|kenapa|mengapa|bagaimana|gimana|contoh(?:nya)?|arti(?:nya)?|simpul(?:in|kan)|beda(?:nya)?|tolong|bantu|paham|bingung|poin|intinya)\b/i.test(clean)) {
+    return true;
+  }
+  return clean.split(/\s+/).length >= 3;
+}
 
 export function isTrackedLmsList(stanzaId) {
   if (!stanzaId) return false;
@@ -2890,12 +2927,24 @@ export async function handleLmsNumberReply(sock, messageInfo, stanzaId, isAdmin 
     try {
       const dl = await integrationService.downloadMoodleFile(item.url, session.cookie, maxBytes);
       if (!dl.tooLarge && !dl.isHtmlPage && dl.buffer) {
-        await sock.sendMessage(fromJid, {
+        const sentDoc = await sock.sendMessage(fromJid, {
           document: dl.buffer,
           fileName: dl.fileName,
           mimetype: dl.mimetype,
-          caption: `📄 *${item.title}*\nMatkul: ${courseName}`
+          caption: `📄 *${item.title}*\nMatkul: ${courseName}\n\n_Reply file ini jika ada materi yang ingin ditanyakan ke AI._`
         }, { quoted: messageInfo.rawMsg });
+        const extracted = integrationService.extractDocumentForAi({
+          buffer: dl.buffer,
+          fileName: dl.fileName,
+          mimetype: dl.mimetype
+        });
+        recordSentLmsDoc(sentDoc?.key?.id, {
+          title: item.title,
+          courseName,
+          fileName: dl.fileName,
+          url: item.url,
+          extracted
+        });
       } else {
         const note = dl.tooLarge
           ? `_(Ukuran file ${(dl.sizeBytes / (1024 * 1024)).toFixed(1)} MB melebihi batas ${maxMb} MB)_`
@@ -2907,6 +2956,120 @@ export async function handleLmsNumberReply(sock, messageInfo, stanzaId, isAdmin 
     }
   }
 
+  return true;
+}
+
+export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
+  const { rawText, fromJid } = messageInfo;
+  const reply = async (text) => {
+    try {
+      return await sock.sendMessage(fromJid, { text }, { quoted: messageInfo.rawMsg });
+    } catch (_) {
+      return await sock.sendMessage(fromJid, { text });
+    }
+  };
+
+  const elapsed = Date.now() - lastPanUsedAt;
+  if (elapsed < PAN_COOLDOWN_MS) {
+    const remainingSec = Math.ceil((PAN_COOLDOWN_MS - elapsed) / 1000);
+    await reply(`⏳ Tunggu *${remainingSec} detik* lagi sebelum bertanya ke AI.`);
+    return true;
+  }
+
+  const aiConfig = await aiService.getAIConfig(messageService);
+  const apiKey = await aiService.getProviderApiKey(aiConfig.provider, messageService);
+  if (!apiKey && aiConfig.provider !== 'custom') {
+    await reply(`⚠️ API Key AI (*${aiConfig.provider}*) belum diatur di Web Dashboard -> menu AI.`);
+    return true;
+  }
+
+  let docMeta = recentLmsDocs.get(stanzaId) || null;
+
+  // Kasus 1: User me-reply pesan daftar LMS dengan pertanyaan + nomor (misal: "1 jelasin maksud slide ini")
+  if (!docMeta && recentLmsListReplies.has(stanzaId)) {
+    const listEntry = recentLmsListReplies.get(stanzaId);
+    const numMatch = rawText.match(/\b(?:no|nomor|nomer|#)?\s*(\d+)\b/i);
+    if (!numMatch) {
+      await reply('ℹ️ Sebutkan nomor materinya ya, contoh: *1 jelasin poin pentingnya*.');
+      return true;
+    }
+    const num = parseInt(numMatch[1], 10);
+    const item = listEntry.itemsMap.get(num);
+    if (!item) {
+      await reply(`⚠️ Nomor *${num}* tidak ada di daftar materi tersebut.`);
+      return true;
+    }
+
+    const courseName = item.course_name || item.courseName || 'LMS UNIKOM';
+    const maxMb = Number(await messageService.getSetting('lms_max_file_mb', '25')) || 25;
+    let extracted = { kind: 'text', text: '', attachment: null };
+    if (item.url && String(item.item_type || item.itemType || 'resource').toLowerCase() !== 'url') {
+      try {
+        const session = await integrationService.ensureValidMoodleSession(messageService);
+        const dl = await integrationService.downloadMoodleFile(item.url, session.cookie, maxMb * 1024 * 1024);
+        if (!dl.tooLarge && !dl.isHtmlPage && dl.buffer) {
+          extracted = integrationService.extractDocumentForAi({
+            buffer: dl.buffer,
+            fileName: dl.fileName,
+            mimetype: dl.mimetype
+          });
+        }
+      } catch (_) {}
+    }
+    docMeta = { title: item.title, courseName, fileName: item.title, url: item.url, extracted };
+  }
+
+  // Kasus 2: Fallback jika dokumen bot dikirim sebelum server restart -> unduh langsung dari quoted message WA
+  if (!docMeta) {
+    try {
+      const dlWa = await downloadDocumentFromQuotedMessage(messageInfo.rawMsg);
+      if (dlWa) {
+        const extracted = integrationService.extractDocumentForAi(dlWa);
+        docMeta = {
+          title: dlWa.fileName,
+          courseName: 'Materi LMS',
+          fileName: dlWa.fileName,
+          extracted
+        };
+        recordSentLmsDoc(stanzaId, docMeta);
+      }
+    } catch (_) {}
+  }
+
+  if (!docMeta) return false;
+
+  lastPanUsedAt = Date.now();
+  const ext = docMeta.extracted || { kind: 'text', text: '', attachment: null };
+
+  const systemPrompt = await aiService.buildClassSystemContext({
+    kasService,
+    jadwalService,
+    formatter,
+    messageService,
+    integrationService,
+    strictClassOnly: true,
+    lmsMaterialsLimit: 30
+  });
+
+  let userPrompt = rawText.trim();
+  if (ext.text) {
+    userPrompt = `[MATERI KULIAH: ${docMeta.title} (${docMeta.courseName || 'LMS'})]\n${ext.text}\n\n[PERTANYAAN MAHASISWA]:\n${rawText.trim()}`;
+  } else if (ext.kind === 'unsupported') {
+    userPrompt = `[MATERI: ${docMeta.title} (${docMeta.fileName || ''}) - format file belum bisa diekstrak langsung, jelaskan berdasarkan topik judul & pertanyaan mahasiswa]\n\nPertanyaan: ${rawText.trim()}`;
+  }
+
+  const answer = await aiService.chatWithProvider({
+    provider: aiConfig.provider,
+    model: aiConfig.model,
+    apiKey,
+    customUrl: aiConfig.customUrl,
+    systemPrompt,
+    history: [],
+    userMessage: userPrompt,
+    attachment: ext.attachment || null
+  });
+
+  await reply(answer);
   return true;
 }
 

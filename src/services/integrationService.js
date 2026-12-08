@@ -1,5 +1,6 @@
 import tls from 'node:tls';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { query } from '../../config/database.js';
 
 function getEncKey() {
@@ -1005,6 +1006,147 @@ export async function findLmsCourseMaterials(courseQuery = '', messageService = 
   };
 }
 
+function readZipEntryBuffers(zipBuffer, fileFilter = () => true) {
+  if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length < 22) return [];
+  // Cari End of Central Directory (PK\x05\x06) dari belakang
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, zipBuffer.length - 65557);
+  for (let i = zipBuffer.length - 22; i >= minOffset; i--) {
+    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) return [];
+
+  const totalEntries = zipBuffer.readUInt16LE(eocdOffset + 10);
+  const cdOffset = zipBuffer.readUInt32LE(eocdOffset + 16);
+  const results = [];
+  let ptr = cdOffset;
+
+  for (let i = 0; i < totalEntries && ptr + 46 <= zipBuffer.length; i++) {
+    if (zipBuffer.readUInt32LE(ptr) !== 0x02014b50) break;
+    const compMethod = zipBuffer.readUInt16LE(ptr + 10);
+    const compSize = zipBuffer.readUInt32LE(ptr + 20);
+    const nameLen = zipBuffer.readUInt16LE(ptr + 28);
+    const extraLen = zipBuffer.readUInt16LE(ptr + 30);
+    const commentLen = zipBuffer.readUInt16LE(ptr + 32);
+    const localHeaderOffset = zipBuffer.readUInt32LE(ptr + 42);
+    const fileName = zipBuffer.subarray(ptr + 46, ptr + 46 + nameLen).toString('utf8');
+    ptr += 46 + nameLen + extraLen + commentLen;
+
+    if (!fileFilter(fileName)) continue;
+    if (localHeaderOffset + 30 > zipBuffer.length || zipBuffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) continue;
+
+    const lhNameLen = zipBuffer.readUInt16LE(localHeaderOffset + 26);
+    const lhExtraLen = zipBuffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
+    const compData = zipBuffer.subarray(dataStart, dataStart + compSize);
+
+    try {
+      let data = null;
+      if (compMethod === 0) data = compData;
+      else if (compMethod === 8) data = zlib.inflateRawSync(compData);
+      if (data) results.push({ name: fileName, data });
+    } catch (_) {}
+  }
+  return results;
+}
+
+function decodeXmlEntities(str = '') {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)));
+}
+
+export function extractPptxText(pptxBuffer, maxChars = 24000) {
+  const entries = readZipEntryBuffers(pptxBuffer, name => /^ppt\/slides\/slide\d+\.xml$/i.test(name));
+  if (entries.length === 0) return '';
+
+  entries.sort((a, b) => {
+    const na = parseInt(a.name.match(/slide(\d+)\.xml/i)?.[1] || '0', 10);
+    const nb = parseInt(b.name.match(/slide(\d+)\.xml/i)?.[1] || '0', 10);
+    return na - nb;
+  });
+
+  const slideTexts = [];
+  for (const entry of entries) {
+    const slideNum = entry.name.match(/slide(\d+)\.xml/i)?.[1] || '?';
+    const xml = entry.data.toString('utf8');
+    const paragraphs = [];
+    const pMatches = xml.match(/<a:p\b[\s\S]*?<\/a:p>/gi) || [xml];
+    for (const p of pMatches) {
+      const texts = [];
+      const tRegex = /<a:t[^>]*>([\s\S]*?)<\/a:t>/gi;
+      let tm;
+      while ((tm = tRegex.exec(p)) !== null) {
+        const piece = decodeXmlEntities(tm[1]);
+        if (piece) texts.push(piece);
+      }
+      const line = texts.join(' ').replace(/\s+/g, ' ').trim();
+      if (line) paragraphs.push(line);
+    }
+    if (paragraphs.length > 0) {
+      slideTexts.push(`--- Slide ${slideNum} ---\n${paragraphs.join('\n')}`);
+    }
+  }
+
+  return slideTexts.join('\n\n').slice(0, maxChars);
+}
+
+export function extractDocxText(docxBuffer, maxChars = 24000) {
+  const entries = readZipEntryBuffers(docxBuffer, name => name === 'word/document.xml');
+  if (entries.length === 0) return '';
+  const xml = entries[0].data.toString('utf8');
+  const paragraphs = [];
+  const pMatches = xml.match(/<w:p\b[\s\S]*?<\/w:p>/gi) || [xml];
+  for (const p of pMatches) {
+    const texts = [];
+    const tRegex = /<w:t[^>]*>([\s\S]*?)<\/w:t>/gi;
+    let tm;
+    while ((tm = tRegex.exec(p)) !== null) {
+      const piece = decodeXmlEntities(tm[1]);
+      if (piece) texts.push(piece);
+    }
+    const line = texts.join('').replace(/\s+/g, ' ').trim();
+    if (line) paragraphs.push(line);
+  }
+  return paragraphs.join('\n').slice(0, maxChars);
+}
+
+export function extractDocumentForAi({ buffer, fileName = '', mimetype = '' }) {
+  const lowerName = String(fileName || '').toLowerCase();
+  const lowerMime = String(mimetype || '').toLowerCase();
+
+  if (lowerName.endsWith('.pptx') || lowerMime.includes('presentationml.presentation')) {
+    const text = extractPptxText(buffer);
+    return { kind: 'pptx', text, attachment: null };
+  }
+  if (lowerName.endsWith('.docx') || lowerMime.includes('wordprocessingml.document')) {
+    const text = extractDocxText(buffer);
+    return { kind: 'docx', text, attachment: null };
+  }
+  if (lowerName.endsWith('.pdf') || lowerMime === 'application/pdf') {
+    return {
+      kind: 'pdf',
+      text: '',
+      attachment: {
+        base64: buffer.toString('base64'),
+        mimeType: 'application/pdf',
+        name: fileName || 'materi.pdf'
+      }
+    };
+  }
+  if (lowerMime.startsWith('text/') || /\.(txt|md|csv|json|js|py|java|c|cpp|html|sql)$/i.test(lowerName)) {
+    return { kind: 'text', text: buffer.toString('utf8').slice(0, 24000), attachment: null };
+  }
+  return { kind: 'unsupported', text: '', attachment: null };
+}
+
 export default {
   decodeMimeHeader,
   parseIcsEvents,
@@ -1018,6 +1160,9 @@ export default {
   scanLmsMaterials,
   markLmsItemSeen,
   downloadMoodleFile,
+  extractPptxText,
+  extractDocxText,
+  extractDocumentForAi,
   getRecentLmsMaterials,
   findLmsCourseMaterials,
   fetchUpcomingLmsEvents,

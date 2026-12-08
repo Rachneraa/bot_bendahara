@@ -11,7 +11,16 @@ import pino from 'pino';
 import path from 'path';
 import fs from 'fs';
 import { isUserAdmin, getCachedGroupMetadata } from './adminHandler.js';
-import { handleCommand, hasActiveSession, handleInteractiveChoice, isTrackedLmsList, handleLmsNumberReply } from './commandHandler.js';
+import {
+  handleCommand,
+  hasActiveSession,
+  handleInteractiveChoice,
+  isTrackedLmsList,
+  isTrackedLmsDoc,
+  isSubstantiveMaterialQuestion,
+  handleLmsNumberReply,
+  handleMaterialQuestionReply
+} from './commandHandler.js';
 import { getSetting, setSetting } from '../services/messageService.js';
 import { cleanPhoneNumber } from '../utils/formatter.js';
 
@@ -117,6 +126,27 @@ export async function downloadImageFromMessage(msg) {
     base64: buffer.toString('base64'),
     mimeType: imgObj.mimetype || 'image/jpeg',
     name: 'whatsapp_image.jpg'
+  };
+}
+
+export async function downloadDocumentFromQuotedMessage(msg) {
+  if (!msg?.message) return null;
+  const inner =
+    msg.message.ephemeralMessage?.message ||
+    msg.message.documentWithCaptionMessage?.message ||
+    msg.message;
+  const quoted = inner.extendedTextMessage?.contextInfo?.quotedMessage;
+  const docMsg = quoted?.documentMessage || quoted?.documentWithCaptionMessage?.message?.documentMessage;
+  if (!docMsg) return null;
+
+  const buffer = await downloadMediaMessage({ key: msg.key, message: { documentMessage: docMsg } }, 'buffer', {});
+  if (!buffer || buffer.length === 0) return null;
+
+  return {
+    buffer,
+    fileName: docMsg.fileName || docMsg.title || 'materi.pptx',
+    mimetype: docMsg.mimetype || 'application/octet-stream',
+    caption: docMsg.caption || ''
   };
 }
 
@@ -383,6 +413,19 @@ export async function initBaileys() {
             } catch (_) {}
             await handleLmsNumberReply(sock, messageInfo, quotedStanzaId, isAdmin);
             continue;
+          }
+
+          // Jika user me-reply file PPTX/PDF atau daftar materi bot dengan pertanyaan (tanpa perlu !bot pan)
+          if (quotedStanzaId && !trimmed.startsWith('!bot') && !trimmed.startsWith('!tampil')) {
+            const quotedDoc = replyContext?.quotedMessage?.documentMessage || replyContext?.quotedMessage?.documentWithCaptionMessage?.message?.documentMessage;
+            const botNum = cleanPhoneNumber(sock?.user?.id || botState.botNumber || '');
+            const quotedSender = cleanPhoneNumber(replyContext?.participant || '');
+            const isBotDoc = Boolean(quotedDoc && (!botNum || !quotedSender || quotedSender === botNum));
+
+            if (isSubstantiveMaterialQuestion(rawText) && (isTrackedLmsList(quotedStanzaId) || isTrackedLmsDoc(quotedStanzaId) || isBotDoc)) {
+              await handleMaterialQuestionReply(sock, messageInfo, quotedStanzaId);
+              continue;
+            }
           }
 
           // Cek jika perintah diawali '!bor' (toleransi typo)

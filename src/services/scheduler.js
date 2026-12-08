@@ -3,6 +3,7 @@ import jadwalService from './jadwalService.js';
 import messageService from './messageService.js';
 import * as integrationService from './integrationService.js';
 import { sendGroupNotification, sendGroupDocument, botState } from '../bot/baileys.js';
+import { recordSentLmsDoc } from '../bot/commandHandler.js';
 import { formatTime, formatDateIndo } from '../utils/formatter.js';
 
 function getFirstAdminJid(rawAdmins) {
@@ -200,11 +201,23 @@ export function startScheduler() {
                 try {
                   const dl = await integrationService.downloadMoodleFile(item.url, cookie, maxBytes);
                   if (!dl.tooLarge && !dl.isHtmlPage && dl.buffer) {
-                    const caption = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nFile: ${dl.fileName}`;
-                    await sendGroupDocument(targetGroupJid, dl.buffer, {
+                    const caption = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nFile: ${dl.fileName}\n\n_Reply file ini jika ada materi yang ingin ditanyakan ke AI._`;
+                    const sentDoc = await sendGroupDocument(targetGroupJid, dl.buffer, {
                       fileName: dl.fileName,
                       mimetype: dl.mimetype,
                       caption
+                    });
+                    const extracted = integrationService.extractDocumentForAi({
+                      buffer: dl.buffer,
+                      fileName: dl.fileName,
+                      mimetype: dl.mimetype
+                    });
+                    recordSentLmsDoc(sentDoc?.key?.id, {
+                      title: item.title,
+                      courseName: item.courseName,
+                      fileName: dl.fileName,
+                      url: item.url,
+                      extracted
                     });
                     await integrationService.markLmsItemSeen(item, 1);
                     console.log(`[SCHEDULER] Mengirim file materi '${dl.fileName}' ke grup: ${targetGroupJid}`);
