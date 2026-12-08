@@ -1147,6 +1147,55 @@ export function extractDocumentForAi({ buffer, fileName = '', mimetype = '' }) {
   return { kind: 'unsupported', text: '', attachment: null };
 }
 
+const courseMaterialsTextCache = new Map();
+
+export async function getCombinedCourseMaterialsText(courseId, messageService, { maxTotalChars = 28000, maxFiles = 10 } = {}) {
+  if (!courseId) return '';
+  const cached = courseMaterialsTextCache.get(String(courseId));
+  if (cached && Date.now() - cached.fetchedAt < 6 * 60 * 60 * 1000) {
+    return cached.text;
+  }
+
+  const rows = await query(
+    `SELECT title, item_type, url, section_name
+     FROM lms_seen_items
+     WHERE course_id = ? AND item_type IN ('resource', 'folder_file') AND url IS NOT NULL
+     ORDER BY id ASC
+     LIMIT ?`,
+    [String(courseId), maxFiles]
+  );
+
+  if (!rows || rows.length === 0) return '';
+
+  const session = await ensureValidMoodleSession(messageService);
+  const parts = [];
+  let totalLen = 0;
+
+  for (const row of rows) {
+    if (totalLen >= maxTotalChars) break;
+    try {
+      const dl = await downloadMoodleFile(row.url, session.cookie, 10 * 1024 * 1024);
+      if (dl.tooLarge || dl.isHtmlPage || !dl.buffer) continue;
+      const ext = extractDocumentForAi({
+        buffer: dl.buffer,
+        fileName: dl.fileName,
+        mimetype: dl.mimetype
+      });
+      if (ext.text) {
+        const block = `=== [${row.section_name || 'Materi'}] ${row.title} ===\n${ext.text.slice(0, 6000)}`;
+        parts.push(block);
+        totalLen += block.length;
+      }
+    } catch (_) {}
+  }
+
+  const combined = parts.join('\n\n').slice(0, maxTotalChars);
+  if (combined) {
+    courseMaterialsTextCache.set(String(courseId), { text: combined, fetchedAt: Date.now() });
+  }
+  return combined;
+}
+
 export default {
   decodeMimeHeader,
   parseIcsEvents,
@@ -1164,6 +1213,7 @@ export default {
   extractDocxText,
   extractDocumentForAi,
   getRecentLmsMaterials,
+  getCombinedCourseMaterialsText,
   findLmsCourseMaterials,
   fetchUpcomingLmsEvents,
   isExcludedEmail,

@@ -44,7 +44,7 @@ export function isSubstantiveMaterialQuestion(text = '') {
     return false;
   }
   if (clean.includes('?')) return true;
-  if (/\b(jelas(?:in|kan)|maksud(?:nya)?|rangkum(?:in|kan)?|ringkas(?:in|kan)?|apa(?:kah)?|kenapa|mengapa|bagaimana|gimana|contoh(?:nya)?|arti(?:nya)?|simpul(?:in|kan)|beda(?:nya)?|tolong|bantu|paham|bingung|poin|intinya)\b/i.test(clean)) {
+  if (/\b(jelas(?:in|kan)|maksud(?:nya)?|rangkum(?:in|kan)?|ringkas(?:in|kan)?|apa(?:kah)?|kenapa|mengapa|bagaimana|gimana|contoh(?:nya)?|arti(?:nya)?|simpul(?:in|kan)|beda(?:nya)?|tolong|bantu|paham|bingung|poin|intinya|kerjain|kerjakan|jawab|hitung|analisis|selesaikan|buatkan|cek)\b/i.test(clean)) {
     return true;
   }
   return clean.split(/\s+/).length >= 3;
@@ -2939,6 +2939,7 @@ export async function handleLmsNumberReply(sock, messageInfo, stanzaId, isAdmin 
           mimetype: dl.mimetype
         });
         recordSentLmsDoc(sentDoc?.key?.id, {
+          courseId: item.course_id || item.courseId || '',
           title: item.title,
           courseName,
           fileName: dl.fileName,
@@ -2983,30 +2984,39 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
     return true;
   }
 
+  let imageAttachment = null;
+  try {
+    imageAttachment = await downloadImageFromMessage(messageInfo.rawMsg);
+  } catch (_) {}
+
   let docMeta = recentLmsDocs.get(stanzaId) || null;
 
-  // Kasus 1: User me-reply pesan daftar LMS dengan pertanyaan + nomor (misal: "1 jelasin maksud slide ini")
+  // Kasus 1: User me-reply pesan daftar LMS
   if (!docMeta && recentLmsListReplies.has(stanzaId)) {
     const listEntry = recentLmsListReplies.get(stanzaId);
     const numMatch = rawText.match(/\b(?:no|nomor|nomer|#)?\s*(\d+)\b/i);
-    if (!numMatch) {
+    if (!numMatch && !imageAttachment) {
       await reply('ℹ️ Sebutkan nomor materinya ya, contoh: *1 jelasin poin pentingnya*.');
       return true;
     }
-    const num = parseInt(numMatch[1], 10);
-    const item = listEntry.itemsMap.get(num);
-    if (!item) {
-      await reply(`⚠️ Nomor *${num}* tidak ada di daftar materi tersebut.`);
+
+    const firstItem = listEntry.itemsMap.values().next().value;
+    const pickedItem = numMatch ? listEntry.itemsMap.get(parseInt(numMatch[1], 10)) : firstItem;
+    if (numMatch && !pickedItem) {
+      await reply(`⚠️ Nomor *${numMatch[1]}* tidak ada di daftar materi tersebut.`);
       return true;
     }
 
-    const courseName = item.course_name || item.courseName || 'LMS UNIKOM';
+    const targetItem = pickedItem || firstItem;
+    const courseId = targetItem?.course_id || targetItem?.courseId || '';
+    const courseName = targetItem?.course_name || targetItem?.courseName || 'LMS UNIKOM';
     const maxMb = Number(await messageService.getSetting('lms_max_file_mb', '25')) || 25;
     let extracted = { kind: 'text', text: '', attachment: null };
-    if (item.url && String(item.item_type || item.itemType || 'resource').toLowerCase() !== 'url') {
+
+    if (!imageAttachment && targetItem?.url && String(targetItem.item_type || targetItem.itemType || 'resource').toLowerCase() !== 'url') {
       try {
         const session = await integrationService.ensureValidMoodleSession(messageService);
-        const dl = await integrationService.downloadMoodleFile(item.url, session.cookie, maxMb * 1024 * 1024);
+        const dl = await integrationService.downloadMoodleFile(targetItem.url, session.cookie, maxMb * 1024 * 1024);
         if (!dl.tooLarge && !dl.isHtmlPage && dl.buffer) {
           extracted = integrationService.extractDocumentForAi({
             buffer: dl.buffer,
@@ -3016,7 +3026,15 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
         }
       } catch (_) {}
     }
-    docMeta = { title: item.title, courseName, fileName: item.title, url: item.url, extracted };
+
+    docMeta = {
+      courseId,
+      title: targetItem?.title || courseName,
+      courseName,
+      fileName: targetItem?.title || courseName,
+      url: targetItem?.url,
+      extracted
+    };
   }
 
   // Kasus 2: Fallback jika dokumen bot dikirim sebelum server restart -> unduh langsung dari quoted message WA
@@ -3026,6 +3044,7 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
       if (dlWa) {
         const extracted = integrationService.extractDocumentForAi(dlWa);
         docMeta = {
+          courseId: '',
           title: dlWa.fileName,
           courseName: 'Materi LMS',
           fileName: dlWa.fileName,
@@ -3039,7 +3058,17 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
   if (!docMeta) return false;
 
   lastPanUsedAt = Date.now();
-  const ext = docMeta.extracted || { kind: 'text', text: '', attachment: null };
+  let ext = docMeta.extracted || { kind: 'text', text: '', attachment: null };
+
+  // Jika user mengirim foto soal saat reply, gabungkan seluruh materi (.pptx/.docx) di matkul tersebut
+  if (imageAttachment && docMeta.courseId) {
+    try {
+      const combinedText = await integrationService.getCombinedCourseMaterialsText(docMeta.courseId, messageService);
+      if (combinedText) {
+        ext = { kind: 'text', text: combinedText, attachment: null };
+      }
+    } catch (_) {}
+  }
 
   const systemPrompt = await aiService.buildClassSystemContext({
     kasService,
@@ -3052,7 +3081,11 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
   });
 
   let userPrompt = rawText.trim();
-  if (ext.text) {
+  if (imageAttachment) {
+    userPrompt = ext.text
+      ? `[SELURUH MATERI KULIAH: ${docMeta.courseName || docMeta.title}]\n${ext.text}\n\n[PERMINTAAN / SOAL DARI FOTO]:\n${rawText.trim()}\nKerjakan dan jelaskan langkahnya secara lengkap sesuai materi di atas.`
+      : `[MATERI: ${docMeta.courseName || docMeta.title}]\n[PERMINTAAN / SOAL DARI FOTO]:\n${rawText.trim()}`;
+  } else if (ext.text) {
     userPrompt = `[MATERI KULIAH: ${docMeta.title} (${docMeta.courseName || 'LMS'})]\n${ext.text}\n\n[PERTANYAAN MAHASISWA]:\n${rawText.trim()}`;
   } else if (ext.kind === 'unsupported') {
     userPrompt = `[MATERI: ${docMeta.title} (${docMeta.fileName || ''}) - format file belum bisa diekstrak langsung, jelaskan berdasarkan topik judul & pertanyaan mahasiswa]\n\nPertanyaan: ${rawText.trim()}`;
@@ -3066,7 +3099,7 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
     systemPrompt,
     history: [],
     userMessage: userPrompt,
-    attachment: ext.attachment || null
+    attachment: imageAttachment || ext.attachment || null
   });
 
   await reply(answer);

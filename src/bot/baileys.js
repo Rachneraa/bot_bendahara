@@ -401,9 +401,16 @@ export async function initBaileys() {
           }
 
           // Jika user me-reply pesan daftar materi LMS dari bot dengan angka (misal: "1" atau "1, 3")
+          const innerMsg =
+            msg.message?.ephemeralMessage?.message ||
+            msg.message?.viewOnceMessage?.message ||
+            msg.message?.viewOnceMessageV2?.message ||
+            msg.message?.documentWithCaptionMessage?.message ||
+            msg.message;
           const replyContext =
-            msg.message?.extendedTextMessage?.contextInfo ||
-            msg.message?.ephemeralMessage?.message?.extendedTextMessage?.contextInfo;
+            innerMsg?.extendedTextMessage?.contextInfo ||
+            innerMsg?.imageMessage?.contextInfo ||
+            innerMsg?.videoMessage?.contextInfo;
           const quotedStanzaId = replyContext?.stanzaId;
           const isNumberListReply = /^\d+(?:\s*[,\s]\s*\d+)*$/.test(trimmed);
           if (quotedStanzaId && isNumberListReply && isTrackedLmsList(quotedStanzaId)) {

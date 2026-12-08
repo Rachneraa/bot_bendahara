@@ -213,6 +213,7 @@ export function startScheduler() {
                       mimetype: dl.mimetype
                     });
                     recordSentLmsDoc(sentDoc?.key?.id, {
+                      courseId: item.courseId || '',
                       title: item.title,
                       courseName: item.courseName,
                       fileName: dl.fileName,
