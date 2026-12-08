@@ -11,6 +11,83 @@ import { downloadImageFromMessage } from './baileys.js';
 export const PAN_COOLDOWN_MS = 10_000;
 let lastPanUsedAt = 0;
 let lastLiveLmsScanAt = 0;
+export const recentLmsListReplies = new Map();
+
+export function isTrackedLmsList(stanzaId) {
+  if (!stanzaId) return false;
+  const entry = recentLmsListReplies.get(stanzaId);
+  if (!entry) return false;
+  if (Date.now() - entry.createdAt > 24 * 60 * 60 * 1000) {
+    recentLmsListReplies.delete(stanzaId);
+    return false;
+  }
+  return true;
+}
+
+function normalizeMatchText(s = '') {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[*_`~]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function buildLmsNumberedMap(replyText = '', candidates = []) {
+  const itemsMap = new Map();
+  if (!replyText || !Array.isArray(candidates) || candidates.length === 0) return itemsMap;
+
+  const normalizedCandidates = candidates.map(c => ({
+    raw: c,
+    normTitle: normalizeMatchText(c.title || ''),
+    normCourse: normalizeMatchText(c.course_name || c.courseName || '')
+  }));
+
+  const lineRegex = /^\s*(\d+)[\.\)]\s+(.+)$/gm;
+  let m;
+  while ((m = lineRegex.exec(replyText)) !== null) {
+    const num = parseInt(m[1], 10);
+    const lineNorm = normalizeMatchText(m[2]);
+    if (!num || !lineNorm || lineNorm.length < 3) continue;
+
+    // Cari kandidat paling cocok (prioritas: exact title match -> substring match -> token overlap)
+    let best = null;
+    let bestScore = 0;
+    const lineTokens = lineNorm.split(' ').filter(w => w.length >= 2);
+
+    for (const cand of normalizedCandidates) {
+      if (!cand.normTitle) continue;
+      if (cand.normTitle === lineNorm) {
+        best = cand.raw;
+        bestScore = 1000;
+        break;
+      }
+      if (lineNorm.includes(cand.normTitle) || cand.normTitle.includes(lineNorm)) {
+        const score = 500 + Math.min(cand.normTitle.length, lineNorm.length);
+        if (score > bestScore) {
+          bestScore = score;
+          best = cand.raw;
+        }
+        continue;
+      }
+      const candTokens = new Set(cand.normTitle.split(' ').filter(w => w.length >= 2));
+      let overlap = 0;
+      for (const t of lineTokens) {
+        if (candTokens.has(t)) overlap++;
+      }
+      const ratio = lineTokens.length > 0 ? overlap / Math.max(lineTokens.length, candTokens.size) : 0;
+      if (overlap >= 2 && ratio >= 0.4 && ratio * 100 > bestScore) {
+        bestScore = ratio * 100;
+        best = cand.raw;
+      }
+    }
+
+    if (best && !itemsMap.has(num)) {
+      itemsMap.set(num, best);
+    }
+  }
+  return itemsMap;
+}
 
 export const pendingAmbiguousSessions = new Map();
 
@@ -1582,10 +1659,10 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
   const { rawText, fromJid, isGroup, groupJid, senderNumber, senderJid } = messageInfo;
   const reply = async (text, mentions = []) => {
     try {
-      await sock.sendMessage(fromJid, { text, mentions }, { quoted: messageInfo.rawMsg });
+      return await sock.sendMessage(fromJid, { text, mentions }, { quoted: messageInfo.rawMsg });
     } catch (_) {
       // Fallback jika quote gagal karena struktur pesan khusus
-      await sock.sendMessage(fromJid, { text, mentions });
+      return await sock.sendMessage(fromJid, { text, mentions });
     }
   };
 
@@ -2579,6 +2656,7 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
 
   // Refresh LMS secara langsung jika ditanya soal LMS/materi dan scan terakhir > 2 menit lalu (maks 6 detik)
   let liveNote = '';
+  let liveNewItems = [];
   if (/\b(lms|materi|tugas|matkul|pertemuan|link)\b/i.test(userMessage) && Date.now() - lastLiveLmsScanAt > 2 * 60 * 1000) {
     try {
       const hasWebLms = Boolean(
@@ -2592,6 +2670,7 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
         ]);
         lastLiveLmsScanAt = Date.now();
         if (scan?.newItems?.length > 0) {
+          liveNewItems = scan.newItems;
           liveNote = `[TEMUAN BARU LMS LIVE]:\n` +
             scan.newItems.slice(0, 15).map(it => `- [${it.itemType.toUpperCase()}] ${it.courseName}: ${it.title}${it.url ? ` (${it.url})` : ''}`).join('\n') +
             '\n\n';
@@ -2627,7 +2706,26 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
   const { cleanText: finalText, schedules } = aiService.extractSchedulesFromResponse(afterExams);
 
   const textToSend = finalText || '✅ Pembacaan selesai.';
-  await reply(textToSend);
+  const sentMsg = await reply(textToSend);
+
+  if (sentMsg?.key?.id && /\d+[\.\)]\s+/.test(textToSend)) {
+    try {
+      const dbItems = await integrationService.getRecentLmsMaterials(120);
+      const candidates = [...liveNewItems, ...(dbItems || [])];
+      const itemsMap = buildLmsNumberedMap(textToSend, candidates);
+      if (itemsMap.size > 0) {
+        recentLmsListReplies.set(sentMsg.key.id, {
+          requesterNumber: messageInfo.senderNumber,
+          createdAt: Date.now(),
+          itemsMap
+        });
+        if (recentLmsListReplies.size > 80) {
+          const oldestKey = recentLmsListReplies.keys().next().value;
+          if (oldestKey) recentLmsListReplies.delete(oldestKey);
+        }
+      }
+    } catch (_) {}
+  }
 
   if (exams.length > 0 || schedules.length > 0) {
     const sessionKey = `${messageInfo.fromJid}_${messageInfo.senderNumber}`;
@@ -2652,6 +2750,81 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
       `👉 Balas *ya* (atau *1*) untuk simpan ke database, atau ketik *batal*.`
     );
   }
+}
+
+export async function handleLmsNumberReply(sock, messageInfo, stanzaId, isAdmin = false) {
+  const { rawText, fromJid, senderNumber } = messageInfo;
+  const reply = async (text) => {
+    try {
+      return await sock.sendMessage(fromJid, { text }, { quoted: messageInfo.rawMsg });
+    } catch (_) {
+      return await sock.sendMessage(fromJid, { text });
+    }
+  };
+
+  const entry = recentLmsListReplies.get(stanzaId);
+  if (!entry) return false;
+
+  if (senderNumber !== entry.requesterNumber && !isAdmin) {
+    await reply('🔒 Hanya pengirim perintah awal atau Admin yang bisa meminta file dari daftar ini.');
+    return true;
+  }
+
+  const nums = Array.from(new Set(
+    String(rawText || '')
+      .split(/[\s,]+/)
+      .map(n => parseInt(n.trim(), 10))
+      .filter(n => Number.isInteger(n) && n > 0)
+  )).slice(0, 5);
+
+  if (nums.length === 0) return false;
+
+  const maxMb = Number(await messageService.getSetting('lms_max_file_mb', '25')) || 25;
+  const maxBytes = maxMb * 1024 * 1024;
+  let session;
+  try {
+    session = await integrationService.ensureValidMoodleSession(messageService);
+  } catch (err) {
+    await reply(`❌ Sesi LMS tidak aktif: ${err.message}`);
+    return true;
+  }
+
+  for (const num of nums) {
+    const item = entry.itemsMap.get(num);
+    if (!item) {
+      await reply(`⚠️ Nomor *${num}* tidak ada di daftar materi tersebut.`);
+      continue;
+    }
+
+    const courseName = item.course_name || item.courseName || 'LMS UNIKOM';
+    const itemType = String(item.item_type || item.itemType || 'resource').toLowerCase();
+
+    if (itemType === 'url' || !item.url) {
+      await reply(`🔗 *${item.title}*\nMatkul: ${courseName}\nLink: ${item.url || '-'}`);
+      continue;
+    }
+
+    try {
+      const dl = await integrationService.downloadMoodleFile(item.url, session.cookie, maxBytes);
+      if (!dl.tooLarge && !dl.isHtmlPage && dl.buffer) {
+        await sock.sendMessage(fromJid, {
+          document: dl.buffer,
+          fileName: dl.fileName,
+          mimetype: dl.mimetype,
+          caption: `📄 *${item.title}*\nMatkul: ${courseName}`
+        }, { quoted: messageInfo.rawMsg });
+      } else {
+        const note = dl.tooLarge
+          ? `_(Ukuran file ${(dl.sizeBytes / (1024 * 1024)).toFixed(1)} MB melebihi batas ${maxMb} MB)_`
+          : `_(Buka langsung di LMS untuk melihat halaman/tugas ini)_`;
+        await reply(`📌 *${item.title}*\nMatkul: ${courseName}\nLink: ${dl.finalUrl || item.url}\n${note}`);
+      }
+    } catch (dlErr) {
+      await reply(`⚠️ Gagal mengunduh *${item.title}*:\nLink: ${item.url}\n_(${dlErr.message})_`);
+    }
+  }
+
+  return true;
 }
 
 export default {

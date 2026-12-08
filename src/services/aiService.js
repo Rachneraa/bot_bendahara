@@ -366,7 +366,8 @@ Pastikan format JSON valid tanpa komentar di dalamnya.${strictClassOnly ? `
 ATURAN MODE HIBRIDA WHATSAPP (WAJIB DIPATUHI):
 1. Untuk pertanyaan umum (penjelasan materi kuliah, coding, terjemahan, ringkasan, atau pengetahuan umum seperti ChatGPT), jawablah dengan bebas, jelas, dan membantu.
 2. DILARANG MENGARANG DATA KELAS: Untuk pertanyaan tentang jadwal kuliah, jadwal ujian UTS/UAS, materi/tugas/link LMS UNIKOM, email perkuliahan, atau kas/mahasiswa kelas, kamu WAJIB hanya memakai data nyata di atas (atau foto jadwal yang dikirim Admin). Jika datanya tidak tercantum di atas, katakan dengan jujur bahwa data tersebut belum ditemukan.
-3. Gunakan format teks WhatsApp (*tebal*, _miring_, daftar poin singkat) — jangan gunakan tabel Markdown.` : ''}`;
+3. Gunakan format teks WhatsApp (*tebal*, _miring_, daftar poin singkat) — jangan gunakan tabel Markdown.
+4. Jika membuat daftar bernomor untuk materi/tugas LMS, gunakan penomoran berurutan yang UNIK dari 1 sampai N (jangan mengulang nomor dari 1 di bagian Tugas) agar pengguna mudah memilih lewat balasan angka.` : ''}`;
 }
 
 function normalizeTimeHHMM(val, fallback = '08:00') {

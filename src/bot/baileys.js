@@ -11,7 +11,7 @@ import pino from 'pino';
 import path from 'path';
 import fs from 'fs';
 import { isUserAdmin, getCachedGroupMetadata } from './adminHandler.js';
-import { handleCommand, hasActiveSession, handleInteractiveChoice } from './commandHandler.js';
+import { handleCommand, hasActiveSession, handleInteractiveChoice, isTrackedLmsList, handleLmsNumberReply } from './commandHandler.js';
 import { getSetting, setSetting } from '../services/messageService.js';
 import { cleanPhoneNumber } from '../utils/formatter.js';
 
@@ -370,12 +370,27 @@ export async function initBaileys() {
             }
           }
 
+          // Jika user me-reply pesan daftar materi LMS dari bot dengan angka (misal: "1" atau "1, 3")
+          const replyContext =
+            msg.message?.extendedTextMessage?.contextInfo ||
+            msg.message?.ephemeralMessage?.message?.extendedTextMessage?.contextInfo;
+          const quotedStanzaId = replyContext?.stanzaId;
+          const isNumberListReply = /^\d+(?:\s*[,\s]\s*\d+)*$/.test(trimmed);
+          if (quotedStanzaId && isNumberListReply && isTrackedLmsList(quotedStanzaId)) {
+            let isAdmin = false;
+            try {
+              isAdmin = await isUserAdmin(sock, messageInfo);
+            } catch (_) {}
+            await handleLmsNumberReply(sock, messageInfo, quotedStanzaId, isAdmin);
+            continue;
+          }
+
           // Cek jika perintah diawali '!bor' (toleransi typo)
           if (trimmed.startsWith('!bor')) {
             // Lanjutkan proses sebagai perintah bot
           } else if (!trimmed.startsWith('!bot') && !trimmed.startsWith('!tampil')) {
             // Deteksi jika user mengetik perintah valid tetapi lupa menyertakan awalan '!bot'
-            const knownMatch = trimmed.match(/^!(kas|jadwal|kuliah|tugas|ujian|minggu-tenang|minggutenang|sweat-week|sweatweek|spin|acak|notif|test)\b/i);
+            const knownMatch = trimmed.match(/^!(kas|jadwal|kuliah|tugas|ujian|minggu-tenang|minggutenang|sweat-week|sweatweek|spin|acak|notif|test|pan)\b/i);
             if (knownMatch) {
               const properCmd = `!bot ${rawText.trim().slice(1)}`;
               try {
