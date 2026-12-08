@@ -40,8 +40,8 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 // Middleware Body Parser
-app.use(express.urlencoded({ extended: true }));
-app.use(express.json());
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 // Static Files
 app.use(express.static(path.join(__dirname, 'public')));

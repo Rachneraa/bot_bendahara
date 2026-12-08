@@ -2,8 +2,15 @@ import kasService from '../services/kasService.js';
 import jadwalService from '../services/jadwalService.js';
 import messageService from '../services/messageService.js';
 import spinService from '../services/spinService.js';
+import aiService from '../services/aiService.js';
+import * as integrationService from '../services/integrationService.js';
 import formatter from '../utils/formatter.js';
 import { getCachedGroupMetadata } from './adminHandler.js';
+import { downloadImageFromMessage } from './baileys.js';
+
+export const PAN_COOLDOWN_MS = 10_000;
+let lastPanUsedAt = 0;
+let lastLiveLmsScanAt = 0;
 
 export const pendingAmbiguousSessions = new Map();
 
@@ -258,6 +265,68 @@ export async function handleInteractiveChoice(sock, messageInfo, sessionKey) {
     }
 
     await reply('⚠️ Pilihan tidak valid. Silakan balas dengan angka *1* (gunakan yang baru) atau *2* (tetap yang lama).');
+    return true;
+  }
+
+  // 1b. SESI KONFIRMASI SIMPAN HASIL EKSTRAKSI AI KE DATABASE
+  if (session.type === 'ai_db_confirm') {
+    if (cleanInput === 'batal' || cleanInput === 'cancel' || cleanInput === '2') {
+      pendingAmbiguousSessions.delete(sessionKey);
+      await reply('❌ Penyimpanan data hasil pembacaan AI ke database dibatalkan.');
+      return true;
+    }
+
+    if (cleanInput === 'ya' || cleanInput === 'y' || cleanInput === 'simpan' || cleanInput === '1') {
+      pendingAmbiguousSessions.delete(sessionKey);
+      let savedExams = 0;
+      let savedSchedules = 0;
+
+      for (const ex of (session.exams || [])) {
+        try {
+          await jadwalService.addExamSchedule({
+            exam_type: ex.exam_type,
+            course_name: ex.course_name,
+            exam_date: ex.exam_date,
+            start_time: ex.start_time.length === 5 ? `${ex.start_time}:00` : ex.start_time,
+            end_time: ex.end_time.length === 5 ? `${ex.end_time}:00` : ex.end_time,
+            room: ex.room || 'Sesuai info',
+            exam_format: ex.exam_format || 'Tatap Muka',
+            notes: ex.notes || ''
+          });
+          savedExams++;
+        } catch (err) {
+          console.error('[AI WA SAVE EXAM ERROR]', err.message);
+        }
+      }
+
+      for (const sc of (session.schedules || [])) {
+        try {
+          await jadwalService.addSchedule({
+            day_of_week: sc.day_of_week,
+            start_time: sc.start_time.length === 5 ? `${sc.start_time}:00` : sc.start_time,
+            end_time: sc.end_time.length === 5 ? `${sc.end_time}:00` : sc.end_time,
+            course_name: sc.course_name,
+            lecturer: sc.lecturer || '-',
+            note: sc.note || ''
+          });
+          savedSchedules++;
+        } catch (err) {
+          console.error('[AI WA SAVE SCHEDULE ERROR]', err.message);
+        }
+      }
+
+      const parts = [];
+      if (savedExams > 0) parts.push(`*${savedExams} jadwal ujian*`);
+      if (savedSchedules > 0) parts.push(`*${savedSchedules} jadwal kuliah*`);
+      await reply(
+        parts.length > 0
+          ? `✅ Berhasil menyimpan ${parts.join(' dan ')} ke database!`
+          : '⚠️ Tidak ada data valid yang berhasil disimpan ke database.'
+      );
+      return true;
+    }
+
+    await reply('⚠️ Pilihan tidak valid. Balas *ya* (atau *1*) untuk simpan ke database, atau *batal*.');
     return true;
   }
 
@@ -1624,6 +1693,11 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
 • \`!bot spin kelompok <jumlah>\` : Bagi rata seluruh mahasiswa ke N kelompok (Admin).
   _Contoh: \`!bot spin kelompok 4\`_
 
+*🤖 ASISTEN AI KELAS*
+• \`!bot pan <pertanyaan>\` : Tanya jadwal/ujian/materi LMS ke AI (Admin, jeda 10 detik).
+  _Contoh: \`!bot pan liatin lms matkul algo\`_
+• Kirim/balas foto jadwal dengan caption \`!bot pan masukkan ke database\` : AI membaca foto, lalu balas *ya* untuk simpan.
+
 *🗓️ MINGGU TENANG (SWEAT WEEK)*
 • \`!bot minggu-tenang\` : Panduan & kalender minggu tenang terdekat.
 • \`!bot minggu-tenang broadcast\` : Siarkan pengumuman Minggu Tenang ke grup kelas (Admin).
@@ -2444,6 +2518,11 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
       break;
     }
 
+    case 'pan': {
+      await handlePanCommand(rawText, messageInfo, reply, isAdmin);
+      break;
+    }
+
     default: {
       await reply(`❓ Perintah \`!bot ${subCmd}\` tidak dikenali. Ketik \`!bot menu\` untuk melihat daftar perintah.`);
       break;
@@ -2453,6 +2532,126 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
   console.error('[COMMAND ERROR]', err);
   await reply(`❌ Terjadi kesalahan saat memproses perintah:\n_${err.message}_`);
 }
+}
+
+export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = false) {
+  if (!isAdmin) {
+    await reply('🔒 Perintah `!bot pan` khusus untuk Admin saja guna mencegah spam AI.');
+    return;
+  }
+
+  const elapsed = Date.now() - lastPanUsedAt;
+  if (elapsed < PAN_COOLDOWN_MS) {
+    const remainingSec = Math.ceil((PAN_COOLDOWN_MS - elapsed) / 1000);
+    await reply(`⏳ Tunggu *${remainingSec} detik* lagi sebelum menggunakan \`!bot pan\` kembali.`);
+    return;
+  }
+
+  const promptTextRaw = String(rawText || '').replace(/^!bot\s+pan\b\s*/i, '').trim();
+  let attachment = null;
+  try {
+    attachment = await downloadImageFromMessage(messageInfo.rawMsg);
+  } catch (dlErr) {
+    console.warn('[AI WA MEDIA ERROR]', dlErr.message);
+  }
+
+  if (!promptTextRaw && !attachment) {
+    await reply(
+      `🤖 *Asisten AI Kelas (!bot pan)*\n` +
+      `Khusus Admin · Jeda 10 detik\n\n` +
+      `*Contoh penggunaan:*\n` +
+      `• \`!bot pan liatin lms matkul algo\`\n` +
+      `• \`!bot pan jadwal kuliah hari ini & ujian terdekat\`\n` +
+      `• Kirim / balas foto jadwal UTS atau jadwal kuliah dengan caption \`!bot pan masukkan ke database\``
+    );
+    return;
+  }
+
+  const aiConfig = await aiService.getAIConfig(messageService);
+  const apiKey = await aiService.getProviderApiKey(aiConfig.provider, messageService);
+  if (!apiKey && aiConfig.provider !== 'custom') {
+    await reply(`⚠️ API Key AI (*${aiConfig.provider}*) belum diatur. Silakan atur di Web Dashboard -> menu AI.`);
+    return;
+  }
+
+  lastPanUsedAt = Date.now();
+  const userMessage = promptTextRaw || 'Tolong baca foto jadwal ini dan ekstrak datanya sesuai format JSON.';
+
+  // Refresh LMS secara langsung jika ditanya soal LMS/materi dan scan terakhir > 2 menit lalu (maks 6 detik)
+  let liveNote = '';
+  if (/\b(lms|materi|tugas|matkul|pertemuan|link)\b/i.test(userMessage) && Date.now() - lastLiveLmsScanAt > 2 * 60 * 1000) {
+    try {
+      const hasWebLms = Boolean(
+        (await messageService.getSetting('lms_session_cookie', '')) ||
+        (await messageService.getSetting('lms_web_username_enc', ''))
+      );
+      if (hasWebLms) {
+        const scan = await Promise.race([
+          integrationService.scanLmsMaterials(messageService),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 6000))
+        ]);
+        lastLiveLmsScanAt = Date.now();
+        if (scan?.newItems?.length > 0) {
+          liveNote = `[TEMUAN BARU LMS LIVE]:\n` +
+            scan.newItems.slice(0, 15).map(it => `- [${it.itemType.toUpperCase()}] ${it.courseName}: ${it.title}${it.url ? ` (${it.url})` : ''}`).join('\n') +
+            '\n\n';
+        }
+      }
+    } catch (_) {
+      // Gunakan cache DB lms_seen_items bila scan live timeout/gagal
+    }
+  }
+
+  const systemPrompt = await aiService.buildClassSystemContext({
+    kasService,
+    jadwalService,
+    formatter,
+    messageService,
+    integrationService,
+    strictClassOnly: true,
+    lmsMaterialsLimit: 80
+  });
+
+  const rawReply = await aiService.chatWithProvider({
+    provider: aiConfig.provider,
+    model: aiConfig.model,
+    apiKey,
+    customUrl: aiConfig.customUrl,
+    systemPrompt,
+    history: [],
+    userMessage: `${liveNote}${userMessage}`,
+    attachment
+  });
+
+  const { cleanText: afterExams, exams } = aiService.extractExamsFromResponse(rawReply);
+  const { cleanText: finalText, schedules } = aiService.extractSchedulesFromResponse(afterExams);
+
+  const textToSend = finalText || '✅ Pembacaan selesai.';
+  await reply(textToSend);
+
+  if (exams.length > 0 || schedules.length > 0) {
+    const sessionKey = `${messageInfo.fromJid}_${messageInfo.senderNumber}`;
+    pendingAmbiguousSessions.set(sessionKey, {
+      type: 'ai_db_confirm',
+      createdAt: Date.now(),
+      exams,
+      schedules
+    });
+
+    const summaryLines = [];
+    exams.forEach((ex, i) => {
+      summaryLines.push(`${i + 1}. [UJIAN ${ex.exam_type.toUpperCase()}] *${ex.course_name}* (${ex.exam_date} ${ex.start_time}-${ex.end_time}, ${ex.room})`);
+    });
+    schedules.forEach((sc, i) => {
+      summaryLines.push(`${exams.length + i + 1}. [KULIAH ${sc.day_of_week.toUpperCase()}] *${sc.course_name}* (${sc.start_time}-${sc.end_time}${sc.note ? ', ' + sc.note : ''})`);
+    });
+
+    await reply(
+      `📦 *DATA TERDETEKSI UNTUK DATABASE*\n\n` +
+      `${summaryLines.slice(0, 12).join('\n')}${summaryLines.length > 12 ? `\n_...dan ${summaryLines.length - 12} data lainnya_` : ''}\n\n` +
+      `👉 Balas *ya* (atau *1*) untuk simpan ke database, atau ketik *batal*.`
+    );
+  }
 }
 
 export default {

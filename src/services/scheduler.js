@@ -1,8 +1,21 @@
 import cron from 'node-cron';
 import jadwalService from './jadwalService.js';
 import messageService from './messageService.js';
-import { sendGroupNotification, botState } from '../bot/baileys.js';
-import { formatTime } from '../utils/formatter.js';
+import * as integrationService from './integrationService.js';
+import { sendGroupNotification, sendGroupDocument, botState } from '../bot/baileys.js';
+import { formatTime, formatDateIndo } from '../utils/formatter.js';
+
+function getFirstAdminJid(rawAdmins) {
+  const first = String(rawAdmins || '')
+    .split(',')
+    .map(s => s.trim())
+    .find(Boolean);
+  if (!first) return '';
+  let digits = first.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) digits = `62${digits.slice(1)}`;
+  return `${digits}@s.whatsapp.net`;
+}
 
 export function startScheduler() {
   console.log('[SCHEDULER] Layanan pengingat kelas otomatis (cron) diaktifkan (interval: 1 menit).');
@@ -113,6 +126,154 @@ export function startScheduler() {
       }
     } catch (err) {
       console.error('[SCHEDULER] Gagal memproses pengingat kelas/ujian:', err.message);
+    }
+  });
+
+  // Berjalan setiap 30 menit: cek tugas LMS UNIKOM (ke grup kelas) & email Gmail (privat ke Admin pertama)
+  cron.schedule('*/30 * * * *', async () => {
+    try {
+      if (botState.status !== 'connected' || !botState.socket) {
+        return;
+      }
+
+      const dedupDate = '2000-01-01';
+
+      // 1. Cek LMS UNIKOM -> kirim ke grup utama (tanpa mentionAll)
+      const targetGroupJid = await messageService.getSetting('target_group_jid');
+      if (targetGroupJid) {
+        try {
+          const lmsRes = await integrationService.fetchUpcomingLmsEvents(messageService);
+          if (lmsRes.connected && lmsRes.events.length > 0) {
+            const newEvents = [];
+            for (const ev of lmsRes.events.slice(0, 10)) {
+              const key = `lms_${String(ev.id || ev.title).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 44)}`;
+              if (!key || key === 'lms_') continue;
+              const sent = await jadwalService.isReminderSent(0, key, dedupDate);
+              if (!sent) {
+                newEvents.push({ ev, key });
+              }
+            }
+
+            if (newEvents.length > 0) {
+              const lines = newEvents.map(({ ev }) => {
+                const due = ev.dueDate ? formatDateIndo(new Date(ev.dueDate)) : '-';
+                return `- *${ev.title}*\n  Matkul: ${ev.course || '-'}\n  Tenggat: ${due}${ev.url ? `\n  Link: ${ev.url}` : ''}`;
+              });
+              const msg = `*INFO TUGAS / AGENDA LMS UNIKOM*\n\n${lines.join('\n\n')}`;
+              await sendGroupNotification(targetGroupJid, msg, false);
+              for (const { key } of newEvents) {
+                await jadwalService.markReminderSent(0, key, dedupDate);
+              }
+              console.log(`[SCHEDULER] Mengirim ${newEvents.length} info LMS baru ke grup: ${targetGroupJid}`);
+            }
+          }
+        } catch (lmsErr) {
+          console.error('[SCHEDULER] Gagal cek LMS UNIKOM:', lmsErr.message);
+        }
+      }
+
+      // 1b. Pantau Materi Baru LMS UNIKOM (Web Session) -> download & teruskan ke grup utama
+      const rawAdmins = (await messageService.getSetting('admin_numbers', '')) || process.env.ADMIN_NUMBERS || '';
+      const adminJid = getFirstAdminJid(rawAdmins);
+      const lmsMonitorEnabled = await messageService.getSetting('lms_monitor_enabled', '1');
+      const hasWebLms = Boolean(
+        (await messageService.getSetting('lms_session_cookie', '')) ||
+        (await messageService.getSetting('lms_web_username_enc', ''))
+      );
+
+      if (targetGroupJid && lmsMonitorEnabled !== '0' && hasWebLms) {
+        try {
+          const scanRes = await integrationService.scanLmsMaterials(messageService);
+          if (scanRes.baselineInitialized) {
+            console.log(`[SCHEDULER] Baseline LMS dibuat: ${scanRes.totalItems} item dari ${scanRes.coursesCount} matkul.`);
+          } else if (scanRes.newItems.length > 0) {
+            const maxMb = Number(await messageService.getSetting('lms_max_file_mb', '25')) || 25;
+            const maxBytes = maxMb * 1024 * 1024;
+            const cookie = await messageService.getSetting('lms_session_cookie', '');
+
+            for (const item of scanRes.newItems.slice(0, 8)) {
+              const typeLabel = item.itemType === 'assign'
+                ? 'Tugas Baru'
+                : (item.itemType === 'url' ? 'Link Eksternal Baru' : 'Materi Baru');
+
+              if (item.itemType === 'resource' || item.itemType === 'folder_file') {
+                try {
+                  const dl = await integrationService.downloadMoodleFile(item.url, cookie, maxBytes);
+                  if (!dl.tooLarge && !dl.isHtmlPage && dl.buffer) {
+                    const caption = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nFile: ${dl.fileName}`;
+                    await sendGroupDocument(targetGroupJid, dl.buffer, {
+                      fileName: dl.fileName,
+                      mimetype: dl.mimetype,
+                      caption
+                    });
+                    await integrationService.markLmsItemSeen(item, 1);
+                    console.log(`[SCHEDULER] Mengirim file materi '${dl.fileName}' ke grup: ${targetGroupJid}`);
+                    continue;
+                  }
+
+                  const reason = dl.tooLarge
+                    ? `Ukuran file melebihi batas ${maxMb} MB (${(dl.sizeBytes / (1024 * 1024)).toFixed(1)} MB).`
+                    : 'Buka langsung di LMS untuk melihat konten.';
+                  const msg = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\n${reason}\nLink: ${dl.finalUrl || item.url}`;
+                  await sendGroupNotification(targetGroupJid, msg, false);
+                  await integrationService.markLmsItemSeen(item, 1);
+                } catch (dlErr) {
+                  const msg = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nLink: ${item.url}`;
+                  await sendGroupNotification(targetGroupJid, msg, false);
+                  await integrationService.markLmsItemSeen(item, 1);
+                }
+              } else {
+                const msg = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nLink: ${item.url}`;
+                await sendGroupNotification(targetGroupJid, msg, false);
+                await integrationService.markLmsItemSeen(item, 1);
+              }
+            }
+          }
+        } catch (scanErr) {
+          console.error('[SCHEDULER] Gagal memindai materi LMS:', scanErr.message);
+          if (adminJid) {
+            const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+            const alerted = await jadwalService.isReminderSent(0, 'lms_reauth_alert', todayStr);
+            if (!alerted) {
+              await sendGroupNotification(adminJid, `*PERINGATAN INTEGRASI LMS*\nSesi LMS UNIKOM gagal diperbarui: ${scanErr.message}\nSilakan periksa di menu AI -> Integrasi LMS & Gmail.`, false);
+              await jadwalService.markReminderSent(0, 'lms_reauth_alert', todayStr);
+            }
+          }
+        }
+      }
+
+      // 2. Cek Gmail (UNSEEN & cocok filter keyword) -> kirim privat ke Admin pertama
+      if (adminJid) {
+        try {
+          const gmailRes = await integrationService.fetchRecentGmail(messageService, { limit: 8, unseenOnly: true });
+          if (gmailRes.connected && gmailRes.emails.length > 0) {
+            const newEmails = [];
+            for (const em of gmailRes.emails) {
+              const key = `gmail_${String(em.uid).slice(0, 42)}`;
+              const sent = await jadwalService.isReminderSent(0, key, dedupDate);
+              if (!sent) {
+                newEmails.push({ em, key });
+              }
+            }
+
+            if (newEmails.length > 0) {
+              const lines = newEmails.map(({ em }) =>
+                `- *${em.subject || '(Tanpa Subjek)'}*\n  Dari: ${em.from || '-'}\n  Waktu: ${em.date || '-'}`
+              );
+              const msg = `*NOTIFIKASI EMAIL GMAIL (PRIVAT ADMIN)*\n\n${lines.join('\n\n')}`;
+              await sendGroupNotification(adminJid, msg, false);
+              for (const { key } of newEmails) {
+                await jadwalService.markReminderSent(0, key, dedupDate);
+              }
+              console.log(`[SCHEDULER] Mengirim ${newEmails.length} notif Gmail ke Admin: ${adminJid}`);
+            }
+          }
+        } catch (gmailErr) {
+          console.error('[SCHEDULER] Gagal cek Gmail:', gmailErr.message);
+        }
+      }
+    } catch (err) {
+      console.error('[SCHEDULER] Error pada cron integrasi LMS/Gmail:', err.message);
     }
   });
 }

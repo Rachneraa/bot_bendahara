@@ -69,8 +69,55 @@ async function ensureSchemaMigrations() {
         UNIQUE KEY unique_exam_reminder (exam_id, reminder_type, reminder_date)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS ai_conversations (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        title VARCHAR(150) NOT NULL DEFAULT 'Percakapan baru',
+        subtitle VARCHAR(200) NULL,
+        provider VARCHAR(40) NULL,
+        model VARCHAR(100) NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_ai_user_updated (user_id, updated_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS ai_messages (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        conversation_id INT NOT NULL,
+        role ENUM('user', 'assistant') NOT NULL,
+        content MEDIUMTEXT NOT NULL,
+        attachment_name VARCHAR(255) NULL,
+        attachment_mime VARCHAR(100) NULL,
+        extracted_exams_json LONGTEXT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_ai_conv_created (conversation_id, created_at),
+        CONSTRAINT fk_ai_msg_conv FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS lms_seen_items (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        course_id VARCHAR(40) NOT NULL,
+        course_name VARCHAR(200) NOT NULL,
+        module_id VARCHAR(40) NULL,
+        item_key VARCHAR(191) NOT NULL,
+        item_type VARCHAR(30) NOT NULL DEFAULT 'resource',
+        title VARCHAR(255) NOT NULL,
+        url TEXT NULL,
+        sent_to_group TINYINT(1) NOT NULL DEFAULT 0,
+        first_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uniq_lms_item (item_key),
+        INDEX idx_lms_course (course_id),
+        INDEX idx_lms_seen_at (first_seen_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
   } catch (err) {
-    console.warn('[DB] Peringatan migrasi tabel ujian:', err.message);
+    console.warn('[DB] Peringatan migrasi tabel ujian/AI/LMS:', err.message);
   }
 }
 

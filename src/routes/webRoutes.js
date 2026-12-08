@@ -5,6 +5,8 @@ import kasService from '../services/kasService.js';
 import jadwalService from '../services/jadwalService.js';
 import messageService from '../services/messageService.js';
 import spinService from '../services/spinService.js';
+import aiService from '../services/aiService.js';
+import * as integrationService from '../services/integrationService.js';
 import formatter from '../utils/formatter.js';
 import fs from 'fs';
 import path from 'path';
@@ -1584,6 +1586,384 @@ router.post('/api/spin/delete/:id', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[SPIN DELETE ERROR]', err);
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// ASISTEN AI (BETA)
+// -------------------------------------------------------------
+router.get('/ai', requireAuth, async (req, res) => {
+  try {
+    const userId = req.session.user.id;
+    const [conversations, aiConfig, integrations] = await Promise.all([
+      aiService.listConversations(userId, 40),
+      aiService.getAIConfig(messageService),
+      integrationService.getIntegrationStatus(messageService)
+    ]);
+
+    let activeData = null;
+    if (req.query.chat) {
+      const chatId = parseInt(req.query.chat, 10);
+      if (chatId) {
+        activeData = await aiService.getConversationWithMessages(chatId, userId);
+      }
+    }
+
+    res.render('ai', {
+      user: req.session.user,
+      conversations,
+      activeConversation: activeData ? activeData.conversation : null,
+      activeMessages: activeData ? activeData.messages : [],
+      aiConfig,
+      integrations
+    });
+  } catch (err) {
+    res.status(500).send('Error loading Asisten AI: ' + err.message);
+  }
+});
+
+router.get('/ai/integrasi', requireAuth, async (req, res) => {
+  try {
+    const integrations = await integrationService.getIntegrationStatus(messageService);
+    res.render('ai-integrasi', {
+      user: req.session.user,
+      integrations
+    });
+  } catch (err) {
+    res.status(500).send('Error loading Integrasi LMS & Gmail: ' + err.message);
+  }
+});
+
+router.get('/api/ai/conversations', requireAuth, async (req, res) => {
+  try {
+    const list = await aiService.listConversations(req.session.user.id, 40);
+    res.json({ success: true, conversations: list });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/api/ai/conversations/:id', requireAuth, async (req, res) => {
+  try {
+    const data = await aiService.getConversationWithMessages(
+      parseInt(req.params.id, 10),
+      req.session.user.id
+    );
+    if (!data) {
+      return res.status(404).json({ success: false, message: 'Percakapan tidak ditemukan.' });
+    }
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/api/ai/conversations/:id', requireAuth, async (req, res) => {
+  try {
+    await aiService.deleteConversation(parseInt(req.params.id, 10), req.session.user.id);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/ai/settings', requireAuth, async (req, res) => {
+  try {
+    const { provider, model, keys, customUrl, customModel } = req.body;
+    await aiService.saveAIConfig({ provider, model, keys, customUrl, customModel }, messageService);
+    const aiConfig = await aiService.getAIConfig(messageService);
+    res.json({ success: true, aiConfig });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/ai/chat', requireAuth, async (req, res) => {
+  try {
+    const userId = req.session.user.id;
+    const { conversation_id, message, provider, model, attachment } = req.body;
+    const msgText = (message || '').trim();
+
+    if (!msgText && (!attachment || !attachment.base64)) {
+      return res.status(400).json({ success: false, message: 'Pesan atau lampiran wajib diisi.' });
+    }
+
+    const aiConfig = await aiService.getAIConfig(messageService);
+    const chosenProvider = (provider && aiService.AI_PROVIDERS[provider]) ? provider : aiConfig.provider;
+    const chosenModel = (model && String(model).trim())
+      ? String(model).trim()
+      : (chosenProvider === aiConfig.provider ? aiConfig.model : aiService.AI_PROVIDERS[chosenProvider].defaultModel);
+
+    // Simpan preferensi provider & model terakhir ke memori pengaturan
+    await aiService.saveAIConfig({ provider: chosenProvider, model: chosenModel }, messageService);
+
+    const apiKey = await aiService.getProviderApiKey(chosenProvider, messageService);
+
+    let conv = null;
+    let history = [];
+    if (conversation_id) {
+      const existing = await aiService.getConversationWithMessages(parseInt(conversation_id, 10), userId);
+      if (existing) {
+        conv = existing.conversation;
+        history = existing.messages;
+      }
+    }
+
+    if (!conv) {
+      const rawTitle = msgText || (attachment && attachment.name ? `Lampiran: ${attachment.name}` : 'Percakapan baru');
+      const title = rawTitle.replace(/\s+/g, ' ').slice(0, 60);
+      conv = await aiService.createConversation({
+        userId,
+        title,
+        subtitle: attachment && attachment.name ? attachment.name : 'Obrolan AI',
+        provider: chosenProvider,
+        model: chosenModel
+      });
+    } else {
+      await aiService.updateConversationMeta(conv.id, {
+        provider: chosenProvider,
+        model: chosenModel
+      });
+    }
+
+    const userDisplayContent = msgText || `[Mengunggah ${attachment?.name || 'lampiran'}]`;
+    const savedUserMsg = await aiService.addMessage({
+      conversationId: conv.id,
+      role: 'user',
+      content: userDisplayContent,
+      attachmentName: attachment?.name || null,
+      attachmentMime: attachment?.mimeType || null
+    });
+
+    const systemPrompt = await aiService.buildClassSystemContext({
+      kasService,
+      jadwalService,
+      formatter,
+      messageService,
+      integrationService
+    });
+
+    const rawReply = await aiService.chatWithProvider({
+      provider: chosenProvider,
+      model: chosenModel,
+      apiKey,
+      customUrl: aiConfig.customUrl,
+      systemPrompt,
+      history,
+      userMessage: msgText,
+      attachment: attachment || null
+    });
+
+    const { cleanText, exams } = aiService.extractExamsFromResponse(rawReply);
+
+    const savedAssistantMsg = await aiService.addMessage({
+      conversationId: conv.id,
+      role: 'assistant',
+      content: cleanText || rawReply,
+      extractedExams: exams
+    });
+
+    if (exams.length > 0) {
+      await aiService.updateConversationMeta(conv.id, {
+        subtitle: `${exams.length} jadwal ujian diekstrak`
+      });
+    }
+
+    const conversations = await aiService.listConversations(userId, 40);
+
+    res.json({
+      success: true,
+      conversation: conv,
+      userMessage: savedUserMsg,
+      assistantMessage: savedAssistantMsg,
+      conversations
+    });
+  } catch (err) {
+    console.error('[AI CHAT ERROR]', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/ai/save-exams', requireAuth, async (req, res) => {
+  try {
+    const { exams } = req.body;
+    if (!Array.isArray(exams) || exams.length === 0) {
+      return res.status(400).json({ success: false, message: 'Tidak ada data jadwal ujian untuk disimpan.' });
+    }
+
+    let savedCount = 0;
+    for (const ex of exams) {
+      if (!ex || !ex.course_name || !ex.exam_date) continue;
+      const st = String(ex.start_time || '08:00').slice(0, 5);
+      const et = String(ex.end_time || '10:00').slice(0, 5);
+      await jadwalService.addExamSchedule({
+        exam_type: String(ex.exam_type || 'uts').toLowerCase() === 'uas' ? 'uas' : 'uts',
+        course_name: String(ex.course_name).trim(),
+        exam_date: String(ex.exam_date).slice(0, 10),
+        start_time: st.length === 5 ? `${st}:00` : st,
+        end_time: et.length === 5 ? `${et}:00` : et,
+        room: String(ex.room || 'Sesuai info').trim(),
+        exam_format: String(ex.exam_format || 'Tatap Muka').trim(),
+        notes: String(ex.notes || '').trim()
+      });
+      savedCount++;
+    }
+
+    res.json({
+      success: true,
+      count: savedCount,
+      message: `${savedCount} jadwal ujian berhasil disimpan ke Jadwal Ujian!`
+    });
+  } catch (err) {
+    console.error('[AI SAVE EXAMS ERROR]', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/ai/integrations', requireAuth, async (req, res) => {
+  try {
+    const {
+      action,
+      lmsBaseUrl,
+      lmsUsername,
+      lmsPassword,
+      lmsSessionCookie,
+      lmsIcsUrl,
+      lmsMaxFileMb,
+      lmsMonitorEnabled,
+      gmailUser,
+      gmailAppPassword,
+      gmailKeywords
+    } = req.body;
+
+    if (action === 'disconnect_lms') {
+      await Promise.all([
+        messageService.setSetting('lms_token', ''),
+        messageService.setSetting('lms_user_id', ''),
+        messageService.setSetting('lms_full_name', ''),
+        messageService.setSetting('lms_ics_url', ''),
+        messageService.setSetting('lms_session_cookie', ''),
+        messageService.setSetting('lms_web_username_enc', ''),
+        messageService.setSetting('lms_web_password_enc', '')
+      ]);
+    } else if (action === 'disconnect_gmail') {
+      await Promise.all([
+        messageService.setSetting('gmail_user', ''),
+        messageService.setSetting('gmail_app_password', '')
+      ]);
+    } else {
+      const baseUrl = (lmsBaseUrl && String(lmsBaseUrl).trim().replace(/\/+$/, ''))
+        || await messageService.getSetting('lms_base_url', 'https://lms.unikom.ac.id');
+
+      if (lmsBaseUrl !== undefined && String(lmsBaseUrl).trim()) {
+        await messageService.setSetting('lms_base_url', baseUrl);
+      }
+      if (lmsIcsUrl !== undefined) {
+        await messageService.setSetting('lms_ics_url', String(lmsIcsUrl).trim());
+      }
+      if (lmsMaxFileMb !== undefined) {
+        const mb = Math.max(1, Math.min(100, parseInt(lmsMaxFileMb, 10) || 25));
+        await messageService.setSetting('lms_max_file_mb', String(mb));
+      }
+      if (lmsMonitorEnabled !== undefined) {
+        await messageService.setSetting('lms_monitor_enabled', lmsMonitorEnabled ? '1' : '0');
+      }
+
+      if (lmsUsername && lmsPassword) {
+        const loginData = await integrationService.loginMoodleWebSession({
+          baseUrl,
+          username: String(lmsUsername).trim(),
+          password: String(lmsPassword)
+        });
+        await Promise.all([
+          messageService.setSetting('lms_base_url', loginData.baseUrl),
+          messageService.setSetting('lms_session_cookie', loginData.cookie),
+          messageService.setSetting('lms_full_name', loginData.fullName),
+          messageService.setSetting('lms_web_username_enc', integrationService.encryptSecret(String(lmsUsername).trim())),
+          messageService.setSetting('lms_web_password_enc', integrationService.encryptSecret(String(lmsPassword)))
+        ]);
+      } else if (lmsSessionCookie && String(lmsSessionCookie).trim()) {
+        let rawCookie = String(lmsSessionCookie).trim();
+        if (!rawCookie.includes('=')) {
+          rawCookie = `MoodleSession=${rawCookie}`;
+        }
+        const verified = await integrationService.verifyCookieMoodleSession({ baseUrl, cookie: rawCookie });
+        await Promise.all([
+          messageService.setSetting('lms_base_url', verified.baseUrl),
+          messageService.setSetting('lms_session_cookie', verified.cookie),
+          verified.fullName ? messageService.setSetting('lms_full_name', verified.fullName) : Promise.resolve()
+        ]);
+      }
+
+      if (gmailUser !== undefined) {
+        await messageService.setSetting('gmail_user', String(gmailUser).trim());
+      }
+      if (gmailAppPassword && String(gmailAppPassword).trim()) {
+        await messageService.setSetting('gmail_app_password', String(gmailAppPassword).replace(/\s+/g, ''));
+      }
+      if (gmailKeywords !== undefined) {
+        await messageService.setSetting('gmail_filter_keywords', String(gmailKeywords).trim());
+      }
+    }
+
+    const integrations = await integrationService.getIntegrationStatus(messageService);
+    res.json({ success: true, integrations });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/ai/integrations/test', requireAuth, async (req, res) => {
+  try {
+    const { target } = req.body;
+    if (target === 'lms') {
+      const hasWeb = Boolean(
+        (await messageService.getSetting('lms_session_cookie', '')) ||
+        (await messageService.getSetting('lms_web_username_enc', ''))
+      );
+      if (hasWeb) {
+        const scan = await integrationService.scanLmsMaterials(messageService);
+        const msg = scan.baselineInitialized
+          ? `Terhubung (${scan.fullName || 'Mahasiswa'}). Baseline awal tercatat: ${scan.totalItems} materi/tugas dari ${scan.coursesCount} matkul (tidak dikirim ke grup).`
+          : `Terhubung (${scan.fullName || 'Mahasiswa'}). Memantau ${scan.coursesCount} matkul (${scan.totalItems} total item, ${scan.newItems.length} item baru).`;
+        return res.json({
+          success: true,
+          count: scan.totalItems,
+          source: 'web_session',
+          preview: scan.newItems.slice(0, 5).map(it => ({ title: it.title, course: it.courseName })),
+          message: msg
+        });
+      }
+
+      const result = await integrationService.fetchUpcomingLmsEvents(messageService);
+      if (!result.connected) {
+        return res.status(400).json({ success: false, message: 'LMS UNIKOM belum terhubung.' });
+      }
+      return res.json({
+        success: true,
+        count: result.events.length,
+        source: result.source,
+        preview: result.events.slice(0, 5),
+        message: `LMS terhubung (${result.source}). Ditemukan ${result.events.length} tugas/agenda terdekat.`
+      });
+    }
+
+    if (target === 'gmail') {
+      const result = await integrationService.fetchRecentGmail(messageService, { limit: 5 });
+      if (!result.connected) {
+        return res.status(400).json({ success: false, message: 'Gmail belum terhubung.' });
+      }
+      return res.json({
+        success: true,
+        count: result.emails.length,
+        preview: result.emails,
+        message: `Gmail (${result.user}) terhubung. Ditemukan ${result.emails.length} email terbaru sesuai filter.`
+      });
+    }
+
+    res.status(400).json({ success: false, message: 'Target tes tidak dikenal.' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
   }
 });
 

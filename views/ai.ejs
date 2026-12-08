@@ -1,0 +1,649 @@
+<%- include('layout/header', { pageTitle: 'Asisten AI (Beta)', pageDesc: 'Buat jadwal UTS/UAS atau tanyakan pelajaran hari ini bersama AI (hanya tersedia di web)' }) %>
+
+<%
+  const curProvider = (aiConfig && aiConfig.provider) ? aiConfig.provider : 'gemini';
+  const curModel = (aiConfig && aiConfig.model) ? aiConfig.model : 'gemini-2.5-flash';
+  const providersMap = (aiConfig && aiConfig.providers) ? aiConfig.providers : {};
+  const activeConvId = activeConversation ? activeConversation.id : null;
+  const activeConvTitle = activeConversation ? activeConversation.title : 'Percakapan baru';
+
+  const nowDate = new Date();
+  const todayStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+  const todayConvs = (conversations || []).filter(c => new Date(c.updated_at || c.created_at).getTime() >= todayStart);
+  const olderConvs = (conversations || []).filter(c => new Date(c.updated_at || c.created_at).getTime() < todayStart);
+  const integ = (typeof integrations !== 'undefined' && integrations) ? integrations : { lms: {}, gmail: {} };
+%>
+
+<!-- Top Provider Selector & API Key Settings -->
+<div class="ai-topbar">
+  <div class="ai-provider-bar">
+    <select id="aiProviderSelect" class="kas-select" style="min-width: 150px;" onchange="onProviderSelectChange()" aria-label="Pilih Provider AI">
+      <% Object.values(providersMap).forEach(p => { %>
+        <option value="<%= p.id %>" <%= curProvider === p.id ? 'selected' : '' %>>
+          <%= p.label %> <%= p.configured ? '' : '(Belum diatur)' %>
+        </option>
+      <% }) %>
+    </select>
+
+    <select id="aiModelSelect" class="kas-select" style="min-width: 195px;" onchange="onModelSelectChange()" aria-label="Pilih Model AI">
+      <% const curProviderObj = providersMap[curProvider] || { models: [curModel] }; %>
+      <% (curProviderObj.models || [curModel]).forEach(m => { %>
+        <option value="<%= m %>" <%= curModel === m ? 'selected' : '' %>><%= m %></option>
+      <% }) %>
+    </select>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+    <a href="/ai/integrasi" class="btn btn-secondary btn-sm" style="padding: 8px 14px;" id="btnOpenIntegrations">
+      <svg class="ic"><use href="#ic-calendar"/></svg> Integrasi LMS & Gmail
+      <% if (integ.lms?.connected || integ.gmail?.connected) { %>
+        <span style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #10b981; margin-left: 4px;"></span>
+      <% } %>
+    </a>
+    <button type="button" onclick="openModal('modalAiSettings')" class="btn btn-secondary btn-sm" style="padding: 8px 14px;">
+      <svg class="ic"><use href="#ic-key"/></svg> Pengaturan API Key
+    </button>
+  </div>
+</div>
+
+<!-- Workspace 2 Kolom -->
+<div class="ai-grid">
+  <!-- KOLOM KIRI: Chat Area -->
+  <div class="glass-card ai-chat-card">
+    <div class="ai-chat-header">
+      <div class="ai-chat-title">
+        <svg class="ic"><use href="#ic-sparkles"/></svg>
+        <span id="aiActiveTitle"><%= activeConvTitle %></span>
+      </div>
+      <span class="badge" id="aiActiveModelBadge" style="background: rgba(157, 113, 232, 0.16); color: #e9d5ff; border: 1px solid rgba(157, 113, 232, 0.35);">
+        <%= curProvider %> · <%= curModel %>
+      </span>
+    </div>
+
+    <div class="ai-chat-body" id="aiChatBody">
+      <% if (!activeMessages || activeMessages.length === 0) { %>
+        <div class="ai-empty-state" id="aiEmptyState">
+          <svg class="ai-sparkle-hero" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="aiHeroGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#38bdf8"/>
+                <stop offset="50%" stop-color="#9D71E8"/>
+                <stop offset="100%" stop-color="#6A2FC8"/>
+              </linearGradient>
+            </defs>
+            <path d="M32 4C35.5 21 43 28.5 60 32C43 35.5 35.5 43 32 60C28.5 43 21 35.5 4 32C21 28.5 28.5 21 32 4Z" fill="url(#aiHeroGrad)"/>
+          </svg>
+          <h2 style="font-size: 1.35rem; font-weight: 800; color: #fff; margin-bottom: 6px;">Apa yang ingin kamu buat?</h2>
+          <p style="font-size: 0.86rem; color: var(--text-muted);">
+            Mulai dari pertanyaan pelajaran hari ini, atau unggah gambar/file jadwal UTS &amp; UAS.
+          </p>
+          <div class="ai-quick-prompts">
+            <button type="button" class="ai-quick-btn" onclick="sendQuickPrompt('Pelajaran hari ini apa saja dan jam berapa?')">
+              <svg class="ic"><use href="#ic-calendar"/></svg> Pelajaran hari ini
+            </button>
+            <button type="button" class="ai-quick-btn" onclick="triggerExamUploadHint()">
+              <svg class="ic"><use href="#ic-file-text"/></svg> Upload jadwal UTS/UAS
+            </button>
+            <button type="button" class="ai-quick-btn" onclick="sendQuickPrompt('Ringkas jadwal kuliah minggu ini dan tugas yang aktif.')">
+              <svg class="ic"><use href="#ic-list"/></svg> Ringkas jadwal &amp; tugas
+            </button>
+          </div>
+        </div>
+      <% } else { %>
+        <% activeMessages.forEach((m, idx) => { %>
+          <div class="ai-msg <%= m.role === 'user' ? 'is-user' : 'is-assistant' %>">
+            <% if (m.attachment_name) { %>
+              <span class="ai-attach-badge"><svg class="ic"><use href="#ic-file-text"/></svg> <%= m.attachment_name %></span>
+            <% } %>
+            <div class="ai-bubble"><%= m.content %></div>
+            <% if (m.role === 'assistant' && Array.isArray(m.extractedExams) && m.extractedExams.length > 0) { %>
+              <div class="ai-exam-card" data-exams='<%- JSON.stringify(m.extractedExams) %>'>
+                <div class="ai-exam-card-head">
+                  <strong style="font-size: 0.86rem; color: #e9d5ff;"><svg class="ic"><use href="#ic-calendar"/></svg> <%= m.extractedExams.length %> Jadwal Ujian Terdeteksi</strong>
+                  <button type="button" class="btn btn-primary btn-sm" onclick="saveExtractedExams(this)">
+                    <svg class="ic"><use href="#ic-save"/></svg> Simpan ke Jadwal Ujian
+                  </button>
+                </div>
+                <div class="table-responsive">
+                  <table class="kas-table" style="font-size: 0.8rem;">
+                    <thead>
+                      <tr>
+                        <th>Tipe</th>
+                        <th>Tanggal</th>
+                        <th>Jam</th>
+                        <th>Mata Kuliah</th>
+                        <th>Ruang</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <% m.extractedExams.forEach(ex => { %>
+                        <tr>
+                          <td style="text-transform: uppercase; font-weight: 700; color: #fbbf24;"><%= ex.exam_type %></td>
+                          <td><%= ex.exam_date %></td>
+                          <td style="white-space: nowrap;"><%= ex.start_time %>–<%= ex.end_time %></td>
+                          <td><strong><%= ex.course_name %></strong></td>
+                          <td><%= ex.room %></td>
+                        </tr>
+                      <% }) %>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            <% } %>
+          </div>
+        <% }) %>
+      <% } %>
+    </div>
+
+    <!-- Composer Input -->
+    <div>
+      <div class="ai-composer">
+        <div id="aiAttachmentPreview" style="display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(157, 113, 232, 0.16); border: 1px solid rgba(157, 113, 232, 0.4);">
+          <span class="ai-attach-badge" style="border: none; background: transparent; padding: 0;">
+            <svg class="ic"><use href="#ic-file-text"/></svg>
+            <span id="aiAttachmentName">-</span>
+          </span>
+          <button type="button" onclick="clearAiAttachment()" class="modal-close-btn" style="font-size: 0.9rem;" aria-label="Hapus lampiran">
+            <svg class="ic"><use href="#ic-x"/></svg>
+          </button>
+        </div>
+
+        <textarea
+          id="aiPromptInput"
+          rows="2"
+          placeholder="Tulis pesan untuk AI (atau lampirkan gambar/PDF jadwal UTS/UAS)..."
+          onkeydown="onAiInputKeydown(event)"
+        ></textarea>
+
+        <div class="ai-composer-bar">
+          <div class="ai-composer-tools">
+            <input type="file" id="aiImageInput" accept="image/*" style="display: none;" onchange="handleAiFileSelect(this)">
+            <input type="file" id="aiFileInput" accept=".pdf,.txt,.csv,.md,.json" style="display: none;" onchange="handleAiFileSelect(this)">
+            <button type="button" class="ai-tool-btn" onclick="document.getElementById('aiImageInput').click()">
+              <svg class="ic"><use href="#ic-qr"/></svg> Gambar
+            </button>
+            <button type="button" class="ai-tool-btn" onclick="document.getElementById('aiFileInput').click()">
+              <svg class="ic"><use href="#ic-file-text"/></svg> File
+            </button>
+          </div>
+
+          <button type="button" class="btn btn-primary btn-sm" id="btnSendAi" onclick="sendAiMessage()" style="padding: 8px 16px;">
+            <svg class="ic"><use href="#ic-send"/></svg> Kirim
+          </button>
+        </div>
+      </div>
+      <div class="ai-disclaimer">Selalu periksa kembali jawaban AI sebelum menggunakannya.</div>
+    </div>
+  </div>
+
+  <!-- KOLOM KANAN: Riwayat Chat -->
+  <div class="glass-card ai-history-card">
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <svg class="ic"><use href="#ic-history"/></svg>
+      <h2 style="font-size: 1.05rem; font-weight: 700; color: #fff;">Riwayat chat</h2>
+    </div>
+
+    <button type="button" class="btn btn-primary btn-sm" onclick="startNewAiChat()" style="width: 100%; padding: 10px;">
+      <svg class="ic"><use href="#ic-plus"/></svg> Chat baru
+    </button>
+
+    <div class="ai-history-list" id="aiHistoryList">
+      <% if (todayConvs.length > 0) { %>
+        <div>
+          <div class="ai-history-group-label">Hari ini</div>
+          <div style="display: flex; flex-direction: column; gap: 7px;">
+            <% todayConvs.forEach(c => { %>
+              <div class="ai-history-item <%= activeConvId === c.id ? 'active' : '' %>" data-conv-id="<%= c.id %>" onclick="loadConversation(<%= c.id %>)">
+                <div class="ai-history-meta">
+                  <div class="ai-history-title"><%= c.title %></div>
+                  <div class="ai-history-sub"><%= c.subtitle || (c.provider || 'gemini') %></div>
+                </div>
+                <button type="button" class="ai-history-del" onclick="deleteConversation(event, <%= c.id %>)" title="Hapus chat" aria-label="Hapus chat">
+                  <svg class="ic"><use href="#ic-trash"/></svg>
+                </button>
+              </div>
+            <% }) %>
+          </div>
+        </div>
+      <% } %>
+
+      <% if (olderConvs.length > 0) { %>
+        <div>
+          <div class="ai-history-group-label">Sebelumnya</div>
+          <div style="display: flex; flex-direction: column; gap: 7px;">
+            <% olderConvs.forEach(c => { %>
+              <div class="ai-history-item <%= activeConvId === c.id ? 'active' : '' %>" data-conv-id="<%= c.id %>" onclick="loadConversation(<%= c.id %>)">
+                <div class="ai-history-meta">
+                  <div class="ai-history-title"><%= c.title %></div>
+                  <div class="ai-history-sub"><%= c.subtitle || (c.provider || 'gemini') %></div>
+                </div>
+                <button type="button" class="ai-history-del" onclick="deleteConversation(event, <%= c.id %>)" title="Hapus chat" aria-label="Hapus chat">
+                  <svg class="ic"><use href="#ic-trash"/></svg>
+                </button>
+              </div>
+            <% }) %>
+          </div>
+        </div>
+      <% } %>
+
+      <% if (todayConvs.length === 0 && olderConvs.length === 0) { %>
+        <div class="empty-state-box" style="padding: 20px 8px;">Belum ada riwayat chat.</div>
+      <% } %>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Pengaturan Provider & API Key -->
+<div class="modal-overlay" id="modalAiSettings">
+  <div class="modal-content" style="max-width: 520px;">
+    <div class="card-header">
+      <h3 class="card-title"><svg class="ic"><use href="#ic-key"/></svg> Pengaturan Provider &amp; API Key AI</h3>
+      <button type="button" onclick="closeModal('modalAiSettings')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
+    <form id="formAiSettings" onsubmit="saveAiSettings(event)">
+      <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 16px;">
+        Pilih provider favorit Anda. API Key disimpan aman di database server; kosongkan kolom jika tidak ingin mengubah key yang sudah tersimpan.
+      </p>
+
+      <% Object.values(providersMap).filter(p => p.id !== 'custom').forEach(p => { %>
+        <div class="form-group">
+          <label for="key_<%= p.id %>">
+            <%= p.label %> API Key
+            <% if (p.hasKey) { %>
+              <span class="badge badge-connected" style="margin-left: 6px; padding: 2px 8px; font-size: 0.7rem;">Tersimpan</span>
+            <% } %>
+          </label>
+          <input
+            type="password"
+            id="key_<%= p.id %>"
+            placeholder="<%= p.hasKey ? '•••••••••••••••• (sudah tersimpan, isi untuk mengganti)' : 'Masukkan API Key ' + p.label %>"
+            autocomplete="off"
+          >
+        </div>
+      <% }) %>
+
+      <div style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-soft);">
+        <div style="font-size: 0.88rem; font-weight: 700; color: #e9d5ff; margin-bottom: 12px;">
+          Custom URL (OpenAI-Compatible)
+        </div>
+        <div class="form-group">
+          <label for="customAiUrl">Base URL / Endpoint</label>
+          <input
+            type="text"
+            id="customAiUrl"
+            value="<%= (aiConfig && aiConfig.customUrl) ? aiConfig.customUrl : '' %>"
+            placeholder="Contoh: https://api.deepseek.com/v1 atau http://localhost:11434/v1"
+          >
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="customAiModel">Nama Model Custom</label>
+            <input
+              type="text"
+              id="customAiModel"
+              value="<%= (aiConfig && aiConfig.customModel) ? aiConfig.customModel : 'gpt-4o-mini' %>"
+              placeholder="Contoh: deepseek-chat / llama3.2"
+            >
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="key_custom">
+              API Key Custom
+              <% if (providersMap.custom && providersMap.custom.hasKey) { %>
+                <span class="badge badge-connected" style="margin-left: 4px; padding: 2px 6px; font-size: 0.68rem;">Tersimpan</span>
+              <% } %>
+            </label>
+            <input
+              type="password"
+              id="key_custom"
+              placeholder="<%= (providersMap.custom && providersMap.custom.hasKey) ? '••••••••••••' : 'Opsional untuk lokal' %>"
+              autocomplete="off"
+            >
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" onclick="closeModal('modalAiSettings')" class="btn btn-secondary">Batal</button>
+        <button type="submit" class="btn btn-primary" id="btnSaveAiSettings"><svg class="ic"><use href="#ic-save"/></svg> Simpan Pengaturan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  const AI_PROVIDERS_MAP = <%- JSON.stringify(providersMap) %>;
+  let currentConvId = <%- JSON.stringify(activeConvId) %>;
+  let pendingAttachment = null;
+
+  const providerSelect = document.getElementById('aiProviderSelect');
+  const modelSelect = document.getElementById('aiModelSelect');
+  const modelBadge = document.getElementById('aiActiveModelBadge');
+
+  function syncModelBadge() {
+    if (modelBadge && providerSelect && modelSelect) {
+      modelBadge.textContent = providerSelect.value + ' · ' + modelSelect.value;
+    }
+  }
+
+  async function persistProviderPreference(provider, model) {
+    try {
+      localStorage.setItem('chika_ai_pref', JSON.stringify({ provider, model }));
+      await fetch('/api/ai/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, model })
+      });
+    } catch (_) {}
+  }
+
+  function onProviderSelectChange() {
+    const pId = providerSelect.value;
+    const pObj = AI_PROVIDERS_MAP[pId];
+    if (pObj && modelSelect) {
+      modelSelect.innerHTML = '';
+      (pObj.models || [pObj.defaultModel]).forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m;
+        modelSelect.appendChild(opt);
+      });
+      modelSelect.value = pObj.defaultModel;
+    }
+    syncModelBadge();
+    persistProviderPreference(providerSelect.value, modelSelect.value);
+  }
+
+  function onModelSelectChange() {
+    syncModelBadge();
+    persistProviderPreference(providerSelect.value, modelSelect.value);
+  }
+
+  function handleAiFileSelect(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      alert('Ukuran file maksimal 10 MB.');
+      input.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const commaIdx = dataUrl.indexOf(',');
+      const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+      pendingAttachment = {
+        name: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        base64
+      };
+      document.getElementById('aiAttachmentName').textContent = file.name;
+      document.getElementById('aiAttachmentPreview').style.display = 'flex';
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function clearAiAttachment() {
+    pendingAttachment = null;
+    document.getElementById('aiImageInput').value = '';
+    document.getElementById('aiFileInput').value = '';
+    document.getElementById('aiAttachmentPreview').style.display = 'none';
+  }
+
+  function triggerExamUploadHint() {
+    const inp = document.getElementById('aiPromptInput');
+    if (inp && !inp.value.trim()) {
+      inp.value = 'Tolong ekstrak seluruh jadwal ujian UTS/UAS dari lampiran ini agar bisa disimpan ke Jadwal Ujian.';
+    }
+    document.getElementById('aiImageInput').click();
+  }
+
+  function sendQuickPrompt(text) {
+    document.getElementById('aiPromptInput').value = text;
+    sendAiMessage();
+  }
+
+  function onAiInputKeydown(e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendAiMessage();
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function appendChatMessage(msg) {
+    const empty = document.getElementById('aiEmptyState');
+    if (empty) empty.remove();
+
+    const body = document.getElementById('aiChatBody');
+    const wrap = document.createElement('div');
+    wrap.className = 'ai-msg ' + (msg.role === 'user' ? 'is-user' : 'is-assistant');
+
+    let html = '';
+    if (msg.attachment_name) {
+      html += `<span class="ai-attach-badge"><svg class="ic"><use href="#ic-file-text"/></svg> ${escapeHtml(msg.attachment_name)}</span>`;
+    }
+    html += `<div class="ai-bubble">${escapeHtml(msg.content)}</div>`;
+
+    if (msg.role === 'assistant' && Array.isArray(msg.extractedExams) && msg.extractedExams.length > 0) {
+      const rows = msg.extractedExams.map(ex => `
+        <tr>
+          <td style="text-transform: uppercase; font-weight: 700; color: #fbbf24;">${escapeHtml(ex.exam_type)}</td>
+          <td>${escapeHtml(ex.exam_date)}</td>
+          <td style="white-space: nowrap;">${escapeHtml(ex.start_time)}–${escapeHtml(ex.end_time)}</td>
+          <td><strong>${escapeHtml(ex.course_name)}</strong></td>
+          <td>${escapeHtml(ex.room)}</td>
+        </tr>
+      `).join('');
+
+      html += `
+        <div class="ai-exam-card" data-exams='${escapeHtml(JSON.stringify(msg.extractedExams))}'>
+          <div class="ai-exam-card-head">
+            <strong style="font-size: 0.86rem; color: #e9d5ff;"><svg class="ic"><use href="#ic-calendar"/></svg> ${msg.extractedExams.length} Jadwal Ujian Terdeteksi</strong>
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveExtractedExams(this)">
+              <svg class="ic"><use href="#ic-save"/></svg> Simpan ke Jadwal Ujian
+            </button>
+          </div>
+          <div class="table-responsive">
+            <table class="kas-table" style="font-size: 0.8rem;">
+              <thead><tr><th>Tipe</th><th>Tanggal</th><th>Jam</th><th>Mata Kuliah</th><th>Ruang</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    wrap.innerHTML = html;
+    body.appendChild(wrap);
+    body.scrollTop = body.scrollHeight;
+  }
+
+  function renderHistorySidebar(conversations) {
+    const listEl = document.getElementById('aiHistoryList');
+    if (!listEl) return;
+    if (!conversations || conversations.length === 0) {
+      listEl.innerHTML = '<div class="empty-state-box" style="padding: 20px 8px;">Belum ada riwayat chat.</div>';
+      return;
+    }
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const today = conversations.filter(c => new Date(c.updated_at || c.created_at).getTime() >= todayStart);
+    const older = conversations.filter(c => new Date(c.updated_at || c.created_at).getTime() < todayStart);
+
+    const makeGroup = (label, arr) => {
+      if (arr.length === 0) return '';
+      const items = arr.map(c => `
+        <div class="ai-history-item ${currentConvId === c.id ? 'active' : ''}" data-conv-id="${c.id}" onclick="loadConversation(${c.id})">
+          <div class="ai-history-meta">
+            <div class="ai-history-title">${escapeHtml(c.title)}</div>
+            <div class="ai-history-sub">${escapeHtml(c.subtitle || c.provider || 'gemini')}</div>
+          </div>
+          <button type="button" class="ai-history-del" onclick="deleteConversation(event, ${c.id})" title="Hapus chat" aria-label="Hapus chat">
+            <svg class="ic"><use href="#ic-trash"/></svg>
+          </button>
+        </div>
+      `).join('');
+      return `<div><div class="ai-history-group-label">${label}</div><div style="display:flex;flex-direction:column;gap:7px;">${items}</div></div>`;
+    };
+
+    listEl.innerHTML = makeGroup('Hari ini', today) + makeGroup('Sebelumnya', older);
+  }
+
+  async function sendAiMessage() {
+    const input = document.getElementById('aiPromptInput');
+    const btn = document.getElementById('btnSendAi');
+    const msgText = (input.value || '').trim();
+    if (!msgText && !pendingAttachment) return;
+
+    const attachmentToSend = pendingAttachment;
+    appendChatMessage({
+      role: 'user',
+      content: msgText || `[Mengunggah ${attachmentToSend.name}]`,
+      attachment_name: attachmentToSend ? attachmentToSend.name : null
+    });
+
+    input.value = '';
+    clearAiAttachment();
+    btn.disabled = true;
+    const origBtnHtml = btn.innerHTML;
+    btn.innerHTML = '<svg class="ic"><use href="#ic-clock"/></svg> Memproses...';
+
+    const loadingDiv = document.createElement('div');
+    loadingDiv.className = 'ai-msg is-assistant';
+    loadingDiv.id = 'aiTempLoading';
+    loadingDiv.innerHTML = '<div class="ai-bubble" style="color: var(--text-muted);">Sedang berpikir...</div>';
+    const body = document.getElementById('aiChatBody');
+    body.appendChild(loadingDiv);
+    body.scrollTop = body.scrollHeight;
+
+    try {
+      const resp = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversation_id: currentConvId,
+          message: msgText,
+          provider: providerSelect.value,
+          model: modelSelect.value,
+          attachment: attachmentToSend
+        })
+      });
+      const data = await resp.json();
+      const tempEl = document.getElementById('aiTempLoading');
+      if (tempEl) tempEl.remove();
+
+      if (!data.success) throw new Error(data.message || 'Gagal menghubungi AI.');
+
+      currentConvId = data.conversation.id;
+      document.getElementById('aiActiveTitle').textContent = data.conversation.title;
+      window.history.replaceState({}, '', '/ai?chat=' + currentConvId);
+      appendChatMessage(data.assistantMessage);
+      renderHistorySidebar(data.conversations);
+    } catch (err) {
+      const tempEl = document.getElementById('aiTempLoading');
+      if (tempEl) tempEl.remove();
+      appendChatMessage({
+        role: 'assistant',
+        content: 'Maaf, terjadi kendala: ' + err.message
+      });
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = origBtnHtml;
+    }
+  }
+
+  function startNewAiChat() {
+    window.location.href = '/ai';
+  }
+
+  async function loadConversation(id) {
+    window.location.href = '/ai?chat=' + encodeURIComponent(id);
+  }
+
+  async function deleteConversation(e, id) {
+    e.stopPropagation();
+    if (!confirm('Hapus riwayat percakapan ini?')) return;
+    try {
+      const resp = await fetch('/api/ai/conversations/' + id, { method: 'DELETE' });
+      const data = await resp.json();
+      if (data.success) {
+        if (currentConvId === id) {
+          window.location.href = '/ai';
+        } else {
+          const item = document.querySelector(`.ai-history-item[data-conv-id="${id}"]`);
+          if (item) item.remove();
+        }
+      }
+    } catch (_) {}
+  }
+
+  async function saveExtractedExams(btn) {
+    const card = btn.closest('.ai-exam-card');
+    if (!card) return;
+    const exams = JSON.parse(card.getAttribute('data-exams') || '[]');
+    if (exams.length === 0) return;
+
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan...';
+    try {
+      const resp = await fetch('/api/ai/save-exams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ exams })
+      });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message);
+      btn.className = 'btn btn-success btn-sm';
+      btn.innerHTML = '<svg class="ic"><use href="#ic-check"/></svg> Tersimpan (' + data.count + ')';
+    } catch (err) {
+      alert('Gagal menyimpan jadwal ujian: ' + err.message);
+      btn.disabled = false;
+      btn.innerHTML = '<svg class="ic"><use href="#ic-save"/></svg> Simpan ke Jadwal Ujian';
+    }
+  }
+
+  async function saveAiSettings(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btnSaveAiSettings');
+    btn.disabled = true;
+    const keys = {};
+    Object.keys(AI_PROVIDERS_MAP).forEach(id => {
+      const el = document.getElementById('key_' + id);
+      if (el && el.value.trim()) keys[id] = el.value.trim();
+    });
+
+    const customUrlEl = document.getElementById('customAiUrl');
+    const customModelEl = document.getElementById('customAiModel');
+    const customUrl = customUrlEl ? customUrlEl.value.trim() : '';
+    const customModel = customModelEl ? customModelEl.value.trim() : '';
+
+    try {
+      const resp = await fetch('/api/ai/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: providerSelect.value,
+          model: providerSelect.value === 'custom' && customModel ? customModel : modelSelect.value,
+          customUrl,
+          customModel,
+          keys
+        })
+      });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.message);
+      window.location.reload();
+    } catch (err) {
+      alert('Gagal menyimpan pengaturan AI: ' + err.message);
+      btn.disabled = false;
+    }
+  }
+</script>
+
+<%- include('layout/footer') %>

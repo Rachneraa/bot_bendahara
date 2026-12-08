@@ -4,6 +4,7 @@ import makeWASocket, {
   fetchLatestWaWebVersion,
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
+  downloadMediaMessage,
   Browsers
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
@@ -87,6 +88,36 @@ export function extractMessageText(msg) {
     m.extendedTextMessage?.text ||
     ''
   );
+}
+
+export async function downloadImageFromMessage(msg) {
+  if (!msg?.message) return null;
+  const inner =
+    msg.message.ephemeralMessage?.message ||
+    msg.message.viewOnceMessage?.message ||
+    msg.message.viewOnceMessageV2?.message ||
+    msg.message.documentWithCaptionMessage?.message ||
+    msg.message;
+
+  const directImg = inner.imageMessage;
+  const quoted = inner.extendedTextMessage?.contextInfo?.quotedMessage;
+  const quotedImg = quoted?.imageMessage || quoted?.viewOnceMessage?.message?.imageMessage;
+
+  if (!directImg && !quotedImg) return null;
+
+  const targetMsg = directImg
+    ? msg
+    : { key: msg.key, message: { imageMessage: quotedImg } };
+  const imgObj = directImg || quotedImg;
+
+  const buffer = await downloadMediaMessage(targetMsg, 'buffer', {});
+  if (!buffer || buffer.length === 0) return null;
+
+  return {
+    base64: buffer.toString('base64'),
+    mimeType: imgObj.mimetype || 'image/jpeg',
+    name: 'whatsapp_image.jpg'
+  };
 }
 
 /**
@@ -328,7 +359,7 @@ export async function initBaileys() {
           const sessionKey = `${fromJid}_${senderNumber}`;
           const isPending = hasActiveSession(sessionKey);
           const trimmed = rawText.trim().toLowerCase();
-          const isChoiceInput = /^(?:!bot\s+)?(\d+|batal|cancel)$/i.test(trimmed);
+          const isChoiceInput = /^(?:!bot\s+)?(\d+|batal|cancel|ya|y|simpan)$/i.test(trimmed);
 
           // Jika ada sesi konfirmasi nama aktif dan admin membalas pilihan (misal: 1, 2, batal)
           if (isPending && isChoiceInput) {
@@ -471,6 +502,22 @@ export async function sendGroupNotification(targetGroupJid, text, mentionAll = t
   });
 }
 
+export async function sendGroupDocument(targetGroupJid, buffer, { fileName = 'materi.bin', mimetype = 'application/octet-stream', caption = '' } = {}) {
+  if (!isSocketOpen()) {
+    throw new Error('Bot WhatsApp sedang tidak tersambung.');
+  }
+  if (!targetGroupJid) {
+    throw new Error('Grup target WhatsApp belum dikonfigurasi.');
+  }
+
+  return await botState.socket.sendMessage(targetGroupJid, {
+    document: buffer,
+    fileName,
+    mimetype,
+    caption
+  });
+}
+
 export default {
   botState,
   initBaileys,
@@ -478,6 +525,7 @@ export default {
   requestPairingCodeManual,
   resetAuthSession,
   sendGroupNotification,
+  sendGroupDocument,
   extractMessageText,
   isSocketOpen,
   recentMessageLogs

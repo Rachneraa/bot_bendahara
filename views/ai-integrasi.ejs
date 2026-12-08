@@ -1,0 +1,277 @@
+<%- include('layout/header', { pageTitle: 'Integrasi LMS & Gmail', pageDesc: 'Hubungkan LMS UNIKOM dan Gmail privat Admin untuk Asisten AI serta pengingat WhatsApp otomatis' }) %>
+
+<%
+  const integ = (typeof integrations !== 'undefined' && integrations) ? integrations : { lms: {}, gmail: {} };
+%>
+
+<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px;">
+  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+    <a href="/ai" class="btn btn-secondary btn-sm">
+      <svg class="ic"><use href="#ic-sparkles"/></svg> Asisten AI
+    </a>
+    <a href="/ai/integrasi" class="btn btn-primary btn-sm">
+      <svg class="ic"><use href="#ic-calendar"/></svg> Integrasi LMS & Gmail
+    </a>
+  </div>
+  <span class="text-muted text-sm">Cek otomatis setiap 30 menit saat bot WhatsApp terhubung</span>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; align-items: start;">
+  <!-- KARTU LMS UNIKOM -->
+  <div class="card">
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+      <div class="card-title"><svg class="ic"><use href="#ic-calendar"/></svg> LMS UNIKOM (Moodle)</div>
+      <span class="badge <%= integ.lms?.connected ? 'badge-success' : '' %>" id="lmsStatusBadge">
+        <%= integ.lms?.connected ? ('Terhubung' + (integ.lms.fullName ? ': ' + integ.lms.fullName : (integ.lms.hasIcs ? ' (ICS)' : ''))) : 'Belum Terhubung' %>
+      </span>
+    </div>
+
+    <p class="text-muted text-sm" style="margin-bottom: 16px;">
+      NIM & Password dienkripsi (AES-256) untuk menjaga sesi login Moodle tetap aktif. Materi/file (`<= <%= integ.lms?.maxFileMb || 25 %> MB`), link eksternal, & tugas baru otomatis dikirim ke <strong>Grup Utama Kelas</strong>.
+    </p>
+
+    <% if (integ.lms?.trackedCount > 0) { %>
+      <div class="text-sm" style="margin-bottom: 14px; padding: 10px 12px; border-radius: 8px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); color: #34d399;">
+        Baseline aktif: <strong><%= integ.lms.trackedCount %></strong> item dari <strong><%= integ.lms.coursesCount %></strong> mata kuliah sedang dipantau.
+      </div>
+    <% } %>
+
+    <form onsubmit="saveLmsIntegration(event)">
+      <div class="form-group">
+        <label class="form-label" for="integLmsBaseUrl">URL LMS</label>
+        <input type="url" id="integLmsBaseUrl" value="<%= integ.lms?.baseUrl || 'https://lms.unikom.ac.id' %>" placeholder="https://lms.unikom.ac.id" required>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+        <div class="form-group">
+          <label class="form-label" for="integLmsUsername">NIM / Username</label>
+          <input type="text" id="integLmsUsername" placeholder="<%= integ.lms?.hasCredentials ? 'Sudah tersimpan (kosongkan jika tetap)' : 'Contoh: 10126133' %>" autocomplete="username">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="integLmsPassword">Password LMS</label>
+          <input type="password" id="integLmsPassword" placeholder="<%= integ.lms?.hasCredentials ? 'Terenkripsi (kosongkan jika tetap)' : 'Password LMS' %>" autocomplete="current-password">
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 12px;">
+        <div class="form-group">
+          <label class="form-label" for="integLmsCookie">Cookie MoodleSession (Opsional / Fallback SSO)</label>
+          <input type="password" id="integLmsCookie" placeholder="<%= integ.lms?.hasCookie ? 'Sesi aktif tersimpan' : 'Tempel nilai MoodleSession...' %>" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="integLmsMaxMb">Batas File (MB)</label>
+          <input type="number" id="integLmsMaxMb" min="1" max="100" value="<%= integ.lms?.maxFileMb || 25 %>">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="integLmsIcsUrl">URL Kalender .ics LMS (Opsional untuk jadwal deadline)</label>
+        <input type="url" id="integLmsIcsUrl" value="<%= integ.lms?.hasIcs ? '(Sudah tersimpan - isi untuk ubah)' : '' %>" placeholder="https://lms.unikom.ac.id/calendar/export_execute.php?...">
+      </div>
+
+      <label style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px; cursor: pointer;">
+        <input type="checkbox" id="integLmsMonitor" <%= integ.lms?.monitorEnabled !== false ? 'checked' : '' %> style="width: auto;">
+        <span>Pantau materi, link & tugas baru otomatis ke Grup WhatsApp</span>
+      </label>
+
+      <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 16px;">
+        <button type="submit" class="btn btn-primary btn-sm" id="btnSaveLms">
+          <svg class="ic"><use href="#ic-save"/></svg> Simpan LMS
+        </button>
+        <button type="button" onclick="testIntegration('lms')" class="btn btn-secondary btn-sm" id="btnTestLms">
+          <svg class="ic"><use href="#ic-refresh"/></svg> Tes Koneksi LMS
+        </button>
+        <% if (integ.lms?.connected) { %>
+          <button type="button" onclick="disconnectIntegration('disconnect_lms')" class="btn btn-secondary btn-sm" style="color: #f87171;">
+            Putus LMS
+          </button>
+        <% } %>
+      </div>
+    </form>
+
+    <div id="lmsTestResult" style="margin-top: 14px; display: none; padding: 12px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-color);"></div>
+  </div>
+
+  <!-- KARTU GMAIL -->
+  <div class="card">
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+      <div class="card-title"><svg class="ic"><use href="#ic-mail"/></svg> Gmail (IMAP Privat Admin)</div>
+      <span class="badge <%= integ.gmail?.connected ? 'badge-success' : '' %>" id="gmailStatusBadge">
+        <%= integ.gmail?.connected ? ('Terhubung: ' + integ.gmail.user) : 'Belum Terhubung' %>
+      </span>
+    </div>
+
+    <p class="text-muted text-sm" style="margin-bottom: 16px;">
+      Gunakan <strong>Google App Password (16 digit)</strong>. Email baru yang cocok dengan kata kunci filter dikirim privat ke <strong>Admin pertama</strong> saja (tidak ke grup kelas).
+    </p>
+
+    <form onsubmit="saveGmailIntegration(event)">
+      <div class="form-group">
+        <label class="form-label" for="integGmailUser">Alamat Email Gmail</label>
+        <input type="email" id="integGmailUser" value="<%= integ.gmail?.user || '' %>" placeholder="contoh@gmail.com" required>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="integGmailPass">Google App Password (16 digit)</label>
+        <input type="password" id="integGmailPass" placeholder="<%= integ.gmail?.connected ? 'Sudah tersimpan (kosongkan jika tetap)' : 'abcd efgh ijkl mnop' %>" autocomplete="off">
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="integGmailKeywords">Filter Kata Kunci (pisahkan dengan koma)</label>
+        <input type="text" id="integGmailKeywords" value="<%= integ.gmail?.keywords || 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai' %>">
+      </div>
+
+      <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 16px;">
+        <button type="submit" class="btn btn-primary btn-sm" id="btnSaveGmail">
+          <svg class="ic"><use href="#ic-save"/></svg> Simpan Gmail
+        </button>
+        <button type="button" onclick="testIntegration('gmail')" class="btn btn-secondary btn-sm" id="btnTestGmail">
+          <svg class="ic"><use href="#ic-refresh"/></svg> Tes Koneksi Gmail
+        </button>
+        <% if (integ.gmail?.connected) { %>
+          <button type="button" onclick="disconnectIntegration('disconnect_gmail')" class="btn btn-secondary btn-sm" style="color: #f87171;">
+            Putus Gmail
+          </button>
+        <% } %>
+      </div>
+    </form>
+
+    <div id="gmailTestResult" style="margin-top: 14px; display: none; padding: 12px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-color);"></div>
+  </div>
+</div>
+
+<script>
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  async function saveLmsIntegration(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btnSaveLms');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan...';
+
+    const icsRaw = document.getElementById('integLmsIcsUrl').value.trim();
+    const cookieRaw = document.getElementById('integLmsCookie').value.trim();
+    const payload = {
+      lmsBaseUrl: document.getElementById('integLmsBaseUrl').value.trim(),
+      lmsUsername: document.getElementById('integLmsUsername').value.trim(),
+      lmsPassword: document.getElementById('integLmsPassword').value,
+      lmsMaxFileMb: Number(document.getElementById('integLmsMaxMb').value) || 25,
+      lmsMonitorEnabled: document.getElementById('integLmsMonitor').checked
+    };
+    if (cookieRaw) {
+      payload.lmsSessionCookie = cookieRaw;
+    }
+    if (icsRaw && !icsRaw.startsWith('(Sudah tersimpan')) {
+      payload.lmsIcsUrl = icsRaw;
+    }
+
+    try {
+      const res = await fetch('/api/ai/integrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || 'Gagal menyimpan LMS');
+      alert('Pengaturan LMS UNIKOM berhasil disimpan.');
+      location.reload();
+    } catch (err) {
+      alert('Gagal: ' + err.message);
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  async function saveGmailIntegration(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btnSaveGmail');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan...';
+
+    const payload = {
+      gmailUser: document.getElementById('integGmailUser').value.trim(),
+      gmailAppPassword: document.getElementById('integGmailPass').value.trim(),
+      gmailKeywords: document.getElementById('integGmailKeywords').value.trim()
+    };
+
+    try {
+      const res = await fetch('/api/ai/integrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || 'Gagal menyimpan Gmail');
+      alert('Pengaturan Gmail berhasil disimpan.');
+      location.reload();
+    } catch (err) {
+      alert('Gagal: ' + err.message);
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  async function testIntegration(target) {
+    const outEl = document.getElementById(target === 'lms' ? 'lmsTestResult' : 'gmailTestResult');
+    const btn = document.getElementById(target === 'lms' ? 'btnTestLms' : 'btnTestGmail');
+    const orig = btn.innerHTML;
+    outEl.style.display = 'block';
+    outEl.innerHTML = '<span class="text-muted text-sm">Menguji koneksi...</span>';
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/ai/integrations/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target })
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || 'Koneksi gagal');
+
+      let html = '<div style="color: #34d399; font-weight: 600; font-size: 0.85rem; margin-bottom: 8px;">' + escapeHtml(data.message) + '</div>';
+      const items = Array.isArray(data.preview) ? data.preview : [];
+      if (items.length > 0) {
+        html += '<ul style="margin: 0; padding-left: 18px; font-size: 0.82rem; color: var(--text-muted); display: flex; flex-direction: column; gap: 4px;">';
+        items.forEach(it => {
+          if (target === 'lms') {
+            html += '<li><strong>' + escapeHtml(it.title) + '</strong> (' + escapeHtml(it.course || '-') + ')</li>';
+          } else {
+            html += '<li><strong>' + escapeHtml(it.subject || '(Tanpa Subjek)') + '</strong> - ' + escapeHtml(it.from || '-') + '</li>';
+          }
+        });
+        html += '</ul>';
+      }
+      outEl.innerHTML = html;
+    } catch (err) {
+      outEl.innerHTML = '<div style="color: #f87171; font-size: 0.85rem;">Gagal: ' + escapeHtml(err.message) + '</div>';
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  async function disconnectIntegration(action) {
+    if (!confirm('Putuskan koneksi integrasi ini?')) return;
+    try {
+      const res = await fetch('/api/ai/integrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action })
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || 'Gagal memutus koneksi');
+      location.reload();
+    } catch (err) {
+      alert('Gagal: ' + err.message);
+    }
+  }
+</script>
+
+<%- include('layout/footer') %>

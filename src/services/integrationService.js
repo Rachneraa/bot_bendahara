@@ -1,0 +1,911 @@
+import tls from 'node:tls';
+import crypto from 'node:crypto';
+import { query } from '../../config/database.js';
+
+function getEncKey() {
+  const secret = process.env.SESSION_SECRET || process.env.APP_KEY || 'chika-bot-unikom-secret-v1';
+  return crypto.createHash('sha256').update(String(secret)).digest();
+}
+
+export function encryptSecret(plainText = '') {
+  if (!plainText) return '';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getEncKey(), iv);
+  const enc = Buffer.concat([cipher.update(String(plainText), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+}
+
+export function decryptSecret(payload = '') {
+  if (!payload || !payload.includes(':')) return '';
+  try {
+    const [ivHex, tagHex, encHex] = payload.split(':');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getEncKey(), Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const dec = Buffer.concat([decipher.update(Buffer.from(encHex, 'hex')), decipher.final()]);
+    return dec.toString('utf8');
+  } catch (_) {
+    return '';
+  }
+}
+
+function decodeHtmlEntities(str = '') {
+  return String(str || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function mergeCookies(jar, setCookieHeaders = []) {
+  for (const raw of setCookieHeaders) {
+    const firstPart = String(raw || '').split(';')[0];
+    const eqIdx = firstPart.indexOf('=');
+    if (eqIdx > 0) {
+      const k = firstPart.slice(0, eqIdx).trim();
+      const v = firstPart.slice(eqIdx + 1).trim();
+      if (v === 'deleted') jar.delete(k);
+      else jar.set(k, v);
+    }
+  }
+}
+
+function formatCookieHeader(jar) {
+  return Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
+function parseCookieString(cookieStr = '') {
+  const jar = new Map();
+  for (const part of String(cookieStr || '').split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx > 0) {
+      jar.set(part.slice(0, eqIdx).trim(), part.slice(eqIdx + 1).trim());
+    }
+  }
+  return jar;
+}
+
+async function fetchWithCookies(url, { method = 'GET', headers = {}, body, jar = new Map(), maxRedirects = 6, timeoutMs = 15000 } = {}) {
+  let currentUrl = url;
+  let currentMethod = method;
+  let currentBody = body;
+
+  for (let i = 0; i <= maxRedirects; i++) {
+    const reqHeaders = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+      ...headers
+    };
+    const cookieHeader = formatCookieHeader(jar);
+    if (cookieHeader) reqHeaders['Cookie'] = cookieHeader;
+
+    const resp = await fetch(currentUrl, {
+      method: currentMethod,
+      headers: reqHeaders,
+      body: currentMethod === 'GET' || currentMethod === 'HEAD' ? undefined : currentBody,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+
+    const setCookies = typeof resp.headers.getSetCookie === 'function'
+      ? resp.headers.getSetCookie()
+      : (resp.headers.get('set-cookie') ? [resp.headers.get('set-cookie')] : []);
+    mergeCookies(jar, setCookies);
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get('location');
+      if (!loc) return { resp, finalUrl: currentUrl, jar };
+      currentUrl = new URL(loc, currentUrl).toString();
+      if (resp.status === 301 || resp.status === 302 || resp.status === 303) {
+        currentMethod = 'GET';
+        currentBody = undefined;
+      }
+      continue;
+    }
+
+    return { resp, finalUrl: currentUrl, jar };
+  }
+
+  throw new Error('Terlalu banyak redirect dari server LMS.');
+}
+
+/**
+ * Decode RFC 2047 MIME encoded header words (=?UTF-8?B?...?= / =?UTF-8?Q?...?=)
+ */
+export function decodeMimeHeader(raw = '') {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .replace(/\r?\n[ \t]+/g, ' ')
+    .replace(/=\?([^?]+)\?([BQ])\?([^?]*)\?=/gi, (_, charset, enc, text) => {
+      try {
+        if (enc.toUpperCase() === 'B') {
+          return Buffer.from(text, 'base64').toString('utf8');
+        }
+        const qBytes = text
+          .replace(/_/g, ' ')
+          .replace(/=([0-9A-Fa-f]{2})/g, (__, hex) => String.fromCharCode(parseInt(hex, 16)));
+        return Buffer.from(qBytes, 'latin1').toString('utf8');
+      } catch (_) {
+        return text;
+      }
+    })
+    .trim();
+}
+
+/**
+ * Parse Moodle .ics (iCalendar) VEVENT blocks
+ */
+export function parseIcsEvents(icsText = '') {
+  if (!icsText || typeof icsText !== 'string') return [];
+  const unfolded = icsText.replace(/\r?\n[ \t]/g, '');
+  const blocks = unfolded.split('BEGIN:VEVENT').slice(1);
+  const events = [];
+
+  for (const block of blocks) {
+    const body = block.split('END:VEVENT')[0] || '';
+    const getField = (name) => {
+      const m = body.match(new RegExp(`^${name}(?:;[^:]*)?:(.*)$`, 'm'));
+      return m ? m[1].trim() : '';
+    };
+
+    const uid = getField('UID') || getField('SUMMARY');
+    const summary = getField('SUMMARY').replace(/\\n/g, ' ').replace(/\\,/g, ',');
+    const dtStartRaw = getField('DTSTART');
+    const course = getField('CATEGORIES').replace(/\\,/g, ',');
+    const description = getField('DESCRIPTION').replace(/\\n/g, ' ').replace(/\\,/g, ',').slice(0, 180);
+
+    const dm = dtStartRaw.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?/);
+    if (!dm || !summary) continue;
+
+    let dueDate;
+    if (dm[4]) {
+      const iso = `${dm[1]}-${dm[2]}-${dm[3]}T${dm[4]}:${dm[5]}:${dm[6]}${dm[7] ? 'Z' : '+07:00'}`;
+      dueDate = new Date(iso);
+    } else {
+      dueDate = new Date(`${dm[1]}-${dm[2]}-${dm[3]}T23:59:00+07:00`);
+    }
+
+    if (Number.isNaN(dueDate.getTime())) continue;
+    events.push({
+      id: uid,
+      title: summary,
+      course: course || 'LMS UNIKOM',
+      dueDate: dueDate.toISOString(),
+      description,
+      url: ''
+    });
+  }
+
+  return events.sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
+}
+
+/**
+ * Tukar NIM & Password menjadi Moodle Mobile Web Service Token
+ */
+export async function loginMoodleForToken({ baseUrl = 'https://lms.unikom.ac.id', username, password }) {
+  const cleanUrl = String(baseUrl || 'https://lms.unikom.ac.id').trim().replace(/\/+$/, '');
+  if (!username || !password) {
+    throw new Error('NIM dan Password LMS wajib diisi.');
+  }
+
+  const form = new URLSearchParams({
+    username: String(username).trim(),
+    password: String(password),
+    service: 'moodle_mobile_app'
+  });
+
+  const resp = await fetch(`${cleanUrl}/login/token.php`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form.toString(),
+    signal: AbortSignal.timeout(12000)
+  });
+
+  const text = await resp.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (_) {
+    throw new Error('Server LMS mengembalikan respons non-JSON (kemungkinan butuh SSO/CAPTCHA atau akses API ditutup). Gunakan Calendar Export URL (.ics) sebagai alternatif.');
+  }
+
+  if (data.error || !data.token) {
+    if (data.errorcode === 'servicenotavailable' || /web service is not available/i.test(data.error || '')) {
+      throw new Error('Server LMS UNIKOM menonaktifkan fitur Moodle Mobile Web Service. Kosongkan NIM & Password, lalu gunakan URL Kalender .ics LMS dari menu Calendar -> Export calendar di LMS.');
+    }
+    throw new Error(data.error || 'Login LMS gagal: token tidak dikembalikan.');
+  }
+
+  // Ambil info user & site
+  const infoUrl = `${cleanUrl}/webservice/rest/server.php?wstoken=${encodeURIComponent(data.token)}&wsfunction=core_webservice_get_site_info&moodlewsrestformat=json`;
+  const infoRes = await fetch(infoUrl, { signal: AbortSignal.timeout(10000) });
+  const info = await infoRes.json();
+
+  return {
+    baseUrl: cleanUrl,
+    token: data.token,
+    userId: info?.userid || '',
+    fullName: info?.fullname || username
+  };
+}
+
+export async function fetchUpcomingLmsEvents(messageService) {
+  const baseUrl = (await messageService.getSetting('lms_base_url', 'https://lms.unikom.ac.id')).replace(/\/+$/, '');
+  const token = (await messageService.getSetting('lms_token', '')).trim();
+  const icsUrl = (await messageService.getSetting('lms_ics_url', '')).trim();
+  const fullName = (await messageService.getSetting('lms_fullname', '')).trim();
+
+  if (token) {
+    const url = `${baseUrl}/webservice/rest/server.php?wstoken=${encodeURIComponent(token)}&wsfunction=core_calendar_get_calendar_upcoming_view&moodlewsrestformat=json`;
+    const resp = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    const data = await resp.json();
+    if (data?.exception) {
+      throw new Error(data.message || 'Token LMS tidak valid atau kedaluwarsa.');
+    }
+
+    const rawEvents = Array.isArray(data?.events) ? data.events : [];
+    const events = rawEvents.map(ev => ({
+      id: String(ev.id),
+      title: ev.name || 'Kegiatan LMS',
+      course: ev.course?.fullname || ev.course?.shortname || 'LMS UNIKOM',
+      dueDate: new Date((ev.timesort || ev.timestart || 0) * 1000).toISOString(),
+      description: String(ev.description || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180),
+      url: ev.url || ''
+    }));
+
+    return { connected: true, source: 'token', fullName, events };
+  }
+
+  if (icsUrl) {
+    const resp = await fetch(icsUrl, { signal: AbortSignal.timeout(10000) });
+    if (!resp.ok) throw new Error(`Gagal mengambil kalender ICS (${resp.status})`);
+    const icsText = await resp.text();
+    const now = Date.now() - 24 * 60 * 60 * 1000;
+    const events = parseIcsEvents(icsText).filter(e => new Date(e.dueDate).getTime() >= now);
+    return { connected: true, source: 'ics', fullName: fullName || 'Kalender ICS', events };
+  }
+
+  return { connected: false, source: null, fullName: '', events: [] };
+}
+
+/**
+ * Lightweight zero-dependency TLS IMAP client for Gmail
+ */
+function runImapSession(user, password, commandBuilder) {
+  return new Promise((resolve, reject) => {
+    const socket = tls.connect({
+      host: 'imap.gmail.com',
+      port: 993,
+      servername: 'imap.gmail.com'
+    });
+
+    let buffer = '';
+    let state = 'GREETING';
+    let currentTag = '';
+    const results = {};
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error('Koneksi IMAP Gmail timeout (12 detik).'));
+    }, 12000);
+
+    function cleanup(err, val) {
+      clearTimeout(timer);
+      try { socket.end(); } catch (_) {}
+      if (err) reject(err);
+      else resolve(val);
+    }
+
+    function send(tag, cmd) {
+      currentTag = tag;
+      buffer = '';
+      socket.write(`${tag} ${cmd}\r\n`);
+    }
+
+    const esc = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+    socket.on('error', (err) => cleanup(err));
+
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+
+      if (state === 'GREETING') {
+        if (buffer.includes('\r\n')) {
+          if (!buffer.startsWith('* OK')) {
+            return cleanup(new Error('Server IMAP Gmail tidak merespons OK.'));
+          }
+          state = 'LOGIN';
+          send('A1', `LOGIN ${esc(user)} ${esc(password)}`);
+        }
+        return;
+      }
+
+      const okRegex = new RegExp(`(?:^|\\r\\n)${currentTag} (OK|NO|BAD)([^\\r\\n]*)\\r\\n`);
+      const match = buffer.match(okRegex);
+      if (!match) return;
+
+      const status = match[1];
+      const msg = match[2] ? match[2].trim() : '';
+      if (status !== 'OK') {
+        return cleanup(new Error(`IMAP ${state} gagal: ${msg || status}`));
+      }
+
+      if (state === 'LOGIN') {
+        state = 'EXAMINE';
+        send('A2', 'EXAMINE INBOX');
+      } else if (state === 'EXAMINE') {
+        state = 'SEARCH';
+        send('A3', commandBuilder.searchCmd);
+      } else if (state === 'SEARCH') {
+        const searchLine = buffer.split('\r\n').find(l => l.startsWith('* SEARCH')) || '';
+        const uids = searchLine.replace('* SEARCH', '').trim().split(/\s+/).filter(Boolean);
+        results.uids = uids;
+        const targetUids = uids.slice(-(commandBuilder.limit || 8));
+        if (targetUids.length === 0) {
+          results.rawFetch = '';
+          return cleanup(null, results);
+        }
+        state = 'FETCH';
+        send('A4', `UID FETCH ${targetUids.join(',')} (UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])`);
+      } else if (state === 'FETCH') {
+        results.rawFetch = buffer;
+        state = 'LOGOUT';
+        send('A5', 'LOGOUT');
+        cleanup(null, results);
+      }
+    });
+  });
+}
+
+function parseImapFetchHeaders(rawFetch = '') {
+  if (!rawFetch) return [];
+  const emails = [];
+  const entries = rawFetch.split(/\*\s+\d+\s+FETCH\s+\(/i).slice(1);
+
+  for (const entry of entries) {
+    const uidMatch = entry.match(/UID\s+(\d+)/i);
+    const uid = uidMatch ? uidMatch[1] : '';
+    const bodyStart = entry.indexOf('\r\n');
+    if (bodyStart === -1) continue;
+    const headerBlock = entry.slice(bodyStart + 2).split(/\r\n\)\r\n|\r\n\)\s*$/)[0] || '';
+    const unfolded = headerBlock.replace(/\r?\n[ \t]+/g, ' ');
+
+    const getHdr = (name) => {
+      const m = unfolded.match(new RegExp(`^${name}:\\s*(.*)$`, 'im'));
+      return m ? decodeMimeHeader(m[1]) : '';
+    };
+
+    const subject = getHdr('Subject') || '(Tanpa Subjek)';
+    const from = getHdr('From') || '-';
+    const date = getHdr('Date') || '';
+
+    if (uid) {
+      emails.push({ uid, from, subject, date });
+    }
+  }
+
+  return emails.reverse();
+}
+
+export function isExcludedEmail(em = {}) {
+  const subj = String(em.subject || '').toLowerCase();
+  const from = String(em.from || '').toLowerCase();
+
+  // Pengecualian khusus: email konfirmasi kehadiran perkuliahan UNIKOM diabaikan total
+  if (subj.includes('konfirmasi perkuliahan')) return true;
+  if (from.includes('donotreply@info.unikom.ac.id') && subj.includes('konfirmasi')) return true;
+
+  return false;
+}
+
+export function filterGmailEmails(emails = [], keywordsStr = '') {
+  const keywords = String(keywordsStr || '')
+    .split(',')
+    .map(k => k.trim().toLowerCase())
+    .filter(Boolean);
+
+  return (emails || []).filter(em => {
+    if (isExcludedEmail(em)) return false;
+    if (keywords.length === 0) return true;
+    const haystack = `${em.subject || ''} ${em.from || ''}`.toLowerCase();
+    return keywords.some(kw => haystack.includes(kw));
+  });
+}
+
+export async function fetchRecentGmail(messageService, { limit = 8, unseenOnly = false } = {}) {
+  const [userRaw, appPassRaw, keywordsRaw] = await Promise.all([
+    messageService.getSetting('gmail_user', ''),
+    messageService.getSetting('gmail_app_password', ''),
+    messageService.getSetting('gmail_filter_keywords', 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai')
+  ]);
+
+  const user = String(userRaw || '').trim();
+  const appPass = String(appPassRaw || '').replace(/\s+/g, '');
+
+  if (!user || !appPass) {
+    return { connected: false, user: '', emails: [] };
+  }
+
+  const res = await runImapSession(user, appPass, {
+    searchCmd: unseenOnly ? 'UID SEARCH UNSEEN' : 'UID SEARCH ALL',
+    limit: Math.max(limit * 3, 20)
+  });
+
+  const rawEmails = parseImapFetchHeaders(res.rawFetch || '');
+  const emails = filterGmailEmails(rawEmails, keywordsRaw).slice(0, limit);
+  return { connected: true, user, emails };
+}
+
+export async function getIntegrationStatus(messageService) {
+  const [
+    lmsToken,
+    lmsIcs,
+    lmsFullName,
+    lmsUrl,
+    lmsSessionCookie,
+    lmsWebUserEnc,
+    lmsMaxFileMb,
+    lmsMonitorEnabled,
+    gmailUser,
+    gmailPass,
+    gmailKeywords
+  ] = await Promise.all([
+    messageService.getSetting('lms_token', ''),
+    messageService.getSetting('lms_ics_url', ''),
+    messageService.getSetting('lms_full_name', ''),
+    messageService.getSetting('lms_base_url', 'https://lms.unikom.ac.id'),
+    messageService.getSetting('lms_session_cookie', ''),
+    messageService.getSetting('lms_web_username_enc', ''),
+    messageService.getSetting('lms_max_file_mb', '25'),
+    messageService.getSetting('lms_monitor_enabled', '1'),
+    messageService.getSetting('gmail_user', ''),
+    messageService.getSetting('gmail_app_password', ''),
+    messageService.getSetting('gmail_filter_keywords', 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai')
+  ]);
+
+  let trackedCount = 0;
+  let coursesCount = 0;
+  try {
+    const rows = await query('SELECT COUNT(*) AS cnt, COUNT(DISTINCT course_id) AS courses FROM lms_seen_items');
+    trackedCount = Number(rows[0]?.cnt || 0);
+    coursesCount = Number(rows[0]?.courses || 0);
+  } catch (_) {}
+
+  const mode = (lmsSessionCookie || lmsWebUserEnc)
+    ? 'web_session'
+    : (lmsToken ? 'token' : (lmsIcs ? 'ics' : null));
+
+  return {
+    lms: {
+      connected: Boolean(lmsSessionCookie || lmsWebUserEnc || lmsToken || lmsIcs),
+      mode,
+      baseUrl: lmsUrl || 'https://lms.unikom.ac.id',
+      fullName: lmsFullName || '',
+      hasIcs: Boolean(lmsIcs),
+      hasCredentials: Boolean(lmsWebUserEnc),
+      hasCookie: Boolean(lmsSessionCookie),
+      maxFileMb: Number(lmsMaxFileMb) || 25,
+      monitorEnabled: lmsMonitorEnabled !== '0',
+      trackedCount,
+      coursesCount
+    },
+    gmail: {
+      connected: Boolean(gmailUser && gmailPass),
+      user: gmailUser || '',
+      keywords: gmailKeywords || 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai'
+    }
+  };
+}
+
+/**
+ * Login ke Moodle via Web Form (/login/index.php) untuk mendapatkan cookie MoodleSession.
+ */
+export async function loginMoodleWebSession({ baseUrl = 'https://lms.unikom.ac.id', username, password }) {
+  const cleanUrl = String(baseUrl || 'https://lms.unikom.ac.id').trim().replace(/\/+$/, '');
+  if (!username || !password) {
+    throw new Error('NIM/Username dan Password LMS wajib diisi.');
+  }
+
+  const jar = new Map();
+  const { resp: getResp } = await fetchWithCookies(`${cleanUrl}/login/index.php`, { jar });
+  const loginHtml = await getResp.text();
+
+  if (/g-recaptcha|h-captcha|cf-turnstile/i.test(loginHtml)) {
+    throw new Error('Halaman login LMS dilindungi CAPTCHA/anti-bot. Login di browser lalu tempel cookie MoodleSession di kolom fallback.');
+  }
+
+  const tokenMatch = loginHtml.match(/name=["']logintoken["'][^>]*value=["']([^"']+)["']/i)
+    || loginHtml.match(/value=["']([^"']+)["'][^>]*name=["']logintoken["']/i);
+  const logintoken = tokenMatch ? tokenMatch[1] : '';
+
+  const form = new URLSearchParams({
+    username: String(username).trim(),
+    password: String(password)
+  });
+  if (logintoken) form.set('logintoken', logintoken);
+
+  const { resp: postResp, finalUrl } = await fetchWithCookies(`${cleanUrl}/login/index.php`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Referer': `${cleanUrl}/login/index.php`
+    },
+    body: form.toString(),
+    jar
+  });
+
+  const afterHtml = await postResp.text();
+  if (/loginerrors|Invalid login|Salah nama pengguna/i.test(afterHtml) || /\/login\/index\.php/i.test(finalUrl)) {
+    throw new Error('Login LMS gagal: NIM atau Password salah, atau LMS membutuhkan SSO/verifikasi tambahan. Coba paste cookie MoodleSession.');
+  }
+
+  // Pastikan halaman /my/ dapat diakses dan ambil sesskey + nama lengkap
+  const { resp: myResp, finalUrl: myFinalUrl } = await fetchWithCookies(`${cleanUrl}/my/`, { jar });
+  const myHtml = await myResp.text();
+  if (/\/login\/index\.php/i.test(myFinalUrl)) {
+    throw new Error('Sesi LMS tidak aktif setelah login. Coba paste cookie MoodleSession dari browser.');
+  }
+
+  const sessMatch = myHtml.match(/"sesskey"\s*:\s*"([^"]+)"/) || myHtml.match(/sesskey=([a-zA-Z0-9]+)/);
+  const nameMatch = myHtml.match(/<span class=["'][^"']*usertext[^"']*["'][^>]*>([^<]+)<\/span>/i);
+
+  return {
+    baseUrl: cleanUrl,
+    cookie: formatCookieHeader(jar),
+    sesskey: sessMatch ? sessMatch[1] : '',
+    fullName: nameMatch ? decodeHtmlEntities(nameMatch[1]) : String(username).trim(),
+    myHtml
+  };
+}
+
+export async function verifyCookieMoodleSession({ baseUrl = 'https://lms.unikom.ac.id', cookie }) {
+  const cleanUrl = String(baseUrl || 'https://lms.unikom.ac.id').trim().replace(/\/+$/, '');
+  const jar = parseCookieString(cookie);
+  const { resp: myResp, finalUrl } = await fetchWithCookies(`${cleanUrl}/my/`, { jar });
+  const myHtml = await myResp.text();
+  if (/\/login\/index\.php/i.test(finalUrl) || !/sesskey/i.test(myHtml)) {
+    throw new Error('Cookie MoodleSession tidak valid atau sudah kedaluwarsa.');
+  }
+  const sessMatch = myHtml.match(/"sesskey"\s*:\s*"([^"]+)"/) || myHtml.match(/sesskey=([a-zA-Z0-9]+)/);
+  const nameMatch = myHtml.match(/<span class=["'][^"']*usertext[^"']*["'][^>]*>([^<]+)<\/span>/i);
+  return {
+    baseUrl: cleanUrl,
+    cookie: formatCookieHeader(jar),
+    sesskey: sessMatch ? sessMatch[1] : '',
+    fullName: nameMatch ? decodeHtmlEntities(nameMatch[1]) : '',
+    myHtml
+  };
+}
+
+export async function ensureValidMoodleSession(messageService) {
+  const [baseUrl, savedCookie, userEnc, passEnc] = await Promise.all([
+    messageService.getSetting('lms_base_url', 'https://lms.unikom.ac.id'),
+    messageService.getSetting('lms_session_cookie', ''),
+    messageService.getSetting('lms_web_username_enc', ''),
+    messageService.getSetting('lms_web_password_enc', '')
+  ]);
+
+  const cleanUrl = String(baseUrl || 'https://lms.unikom.ac.id').trim().replace(/\/+$/, '');
+  if (savedCookie) {
+    try {
+      return await verifyCookieMoodleSession({ baseUrl: cleanUrl, cookie: savedCookie });
+    } catch (_) {
+      // Sesi habis, lanjut auto re-login jika kredensial tersedia
+    }
+  }
+
+  const username = decryptSecret(userEnc);
+  const password = decryptSecret(passEnc);
+  if (username && password) {
+    const loginRes = await loginMoodleWebSession({ baseUrl: cleanUrl, username, password });
+    await Promise.all([
+      messageService.setSetting('lms_session_cookie', loginRes.cookie),
+      loginRes.fullName ? messageService.setSetting('lms_full_name', loginRes.fullName) : Promise.resolve()
+    ]);
+    return loginRes;
+  }
+
+  throw new Error('Sesi LMS habis dan belum ada NIM/Password tersimpan untuk auto re-login.');
+}
+
+async function fetchEnrolledCourses({ baseUrl, cookie, sesskey, myHtml }) {
+  const jar = parseCookieString(cookie);
+  const coursesMap = new Map();
+
+  if (sesskey) {
+    for (const classification of ['inprogress', 'all']) {
+      try {
+        const { resp } = await fetchWithCookies(
+          `${baseUrl}/lib/ajax/service.php?sesskey=${encodeURIComponent(sesskey)}&info=core_course_get_enrolled_courses_by_timeline_classification`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify([{
+              index: 0,
+              methodname: 'core_course_get_enrolled_courses_by_timeline_classification',
+              args: { offset: 0, limit: 40, classification, sort: 'fullname' }
+            }]),
+            jar
+          }
+        );
+        const json = await resp.json();
+        const list = json?.[0]?.data?.courses;
+        if (Array.isArray(list) && list.length > 0) {
+          for (const c of list) {
+            if (c?.id && !coursesMap.has(String(c.id))) {
+              coursesMap.set(String(c.id), {
+                id: String(c.id),
+                name: decodeHtmlEntities(c.fullname || c.shortname || `Course ${c.id}`)
+              });
+            }
+          }
+          break;
+        }
+      } catch (_) {}
+    }
+  }
+
+  // Fallback: ekstrak link course dari HTML /my/ atau /my/courses.php
+  if (coursesMap.size === 0) {
+    let htmlToScan = myHtml || '';
+    if (!htmlToScan.includes('course/view.php?id=')) {
+      try {
+        const { resp } = await fetchWithCookies(`${baseUrl}/my/courses.php`, { jar });
+        htmlToScan += '\n' + (await resp.text());
+      } catch (_) {}
+    }
+
+    const linkRegex = /<a[^>]+href=["']([^"']*\/course\/view\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = linkRegex.exec(htmlToScan)) !== null) {
+      const id = m[2];
+      const name = decodeHtmlEntities(m[3]);
+      if (id && name && !coursesMap.has(id)) {
+        coursesMap.set(id, { id, name });
+      }
+    }
+  }
+
+  return Array.from(coursesMap.values());
+}
+
+export function parseCourseActivities(courseHtml = '', courseId, courseName, baseUrl) {
+  const items = [];
+  const seenModKeys = new Set();
+  const modRegex = /<a[^>]+href=["']([^"']*\/mod\/(resource|folder|url|assign)\/view\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+
+  let m;
+  while ((m = modRegex.exec(courseHtml)) !== null) {
+    const rawUrl = m[1].replace(/&amp;/g, '&');
+    const itemType = m[2].toLowerCase();
+    const moduleId = m[3];
+    const title = decodeHtmlEntities(m[4]);
+    const itemKey = `${itemType}_${courseId}_${moduleId}`;
+
+    if (!title || seenModKeys.has(itemKey)) continue;
+    seenModKeys.add(itemKey);
+
+    items.push({
+      courseId: String(courseId),
+      courseName,
+      moduleId: String(moduleId),
+      itemKey,
+      itemType,
+      title,
+      url: new URL(rawUrl, baseUrl).toString()
+    });
+  }
+
+  return items;
+}
+
+function extractFolderFiles(folderHtml = '', folderItem, baseUrl) {
+  const files = [];
+  const seen = new Set();
+  const fileRegex = /<a[^>]+href=["']([^"']*\/pluginfile\.php\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+
+  let m;
+  let idx = 0;
+  while ((m = fileRegex.exec(folderHtml)) !== null) {
+    const rawUrl = m[1].replace(/&amp;/g, '&');
+    const absUrl = new URL(rawUrl, baseUrl).toString();
+    const cleanName = decodeHtmlEntities(m[2]) || absUrl.split('/').pop().split('?')[0] || `file_${++idx}`;
+    const keyHash = crypto.createHash('sha1').update(absUrl).digest('hex').slice(0, 16);
+    const itemKey = `folderfile_${folderItem.courseId}_${folderItem.moduleId}_${keyHash}`;
+    if (seen.has(itemKey)) continue;
+    seen.add(itemKey);
+
+    files.push({
+      courseId: folderItem.courseId,
+      courseName: folderItem.courseName,
+      moduleId: folderItem.moduleId,
+      itemKey,
+      itemType: 'folder_file',
+      title: `${folderItem.title} / ${cleanName}`,
+      url: absUrl
+    });
+  }
+  return files;
+}
+
+export async function scanLmsMaterials(messageService) {
+  const session = await ensureValidMoodleSession(messageService);
+  const jar = parseCookieString(session.cookie);
+  const courses = await fetchEnrolledCourses(session);
+  const allItems = [];
+
+  for (const course of courses) {
+    try {
+      const { resp } = await fetchWithCookies(`${session.baseUrl}/course/view.php?id=${course.id}`, { jar });
+      const html = await resp.text();
+      const activities = parseCourseActivities(html, course.id, course.name, session.baseUrl);
+
+      for (const act of activities) {
+        if (act.itemType === 'folder') {
+          try {
+            const { resp: fResp } = await fetchWithCookies(act.url, { jar });
+            const fHtml = await fResp.text();
+            const folderFiles = extractFolderFiles(fHtml, act, session.baseUrl);
+            if (folderFiles.length > 0) {
+              allItems.push(...folderFiles);
+              continue;
+            }
+          } catch (_) {}
+        }
+        allItems.push(act);
+      }
+    } catch (err) {
+      console.warn(`[LMS SCAN] Gagal memindai course ${course.id}:`, err.message);
+    }
+  }
+
+  const countRows = await query('SELECT COUNT(*) AS cnt FROM lms_seen_items');
+  const existingCount = Number(countRows[0]?.cnt || 0);
+
+  if (existingCount === 0 && allItems.length > 0) {
+    for (const item of allItems) {
+      await query(
+        `INSERT IGNORE INTO lms_seen_items (course_id, course_name, module_id, item_key, item_type, title, url, sent_to_group)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+        [item.courseId, item.courseName.slice(0, 200), item.moduleId, item.itemKey.slice(0, 191), item.itemType, item.title.slice(0, 255), item.url]
+      );
+    }
+    return {
+      baselineInitialized: true,
+      coursesCount: courses.length,
+      totalItems: allItems.length,
+      newItems: [],
+      fullName: session.fullName
+    };
+  }
+
+  const existingRows = await query('SELECT item_key FROM lms_seen_items');
+  const seenSet = new Set(existingRows.map(r => r.item_key));
+  const newItems = allItems.filter(it => !seenSet.has(it.itemKey.slice(0, 191)));
+
+  return {
+    baselineInitialized: false,
+    coursesCount: courses.length,
+    totalItems: allItems.length,
+    newItems,
+    fullName: session.fullName
+  };
+}
+
+export async function markLmsItemSeen(item, sentToGroup = 1) {
+  await query(
+    `INSERT IGNORE INTO lms_seen_items (course_id, course_name, module_id, item_key, item_type, title, url, sent_to_group)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      item.courseId,
+      String(item.courseName || '').slice(0, 200),
+      item.moduleId || null,
+      String(item.itemKey || '').slice(0, 191),
+      item.itemType || 'resource',
+      String(item.title || '').slice(0, 255),
+      item.url || null,
+      sentToGroup ? 1 : 0
+    ]
+  );
+}
+
+export async function downloadMoodleFile(fileUrl, cookie, maxBytes = 25 * 1024 * 1024) {
+  const jar = parseCookieString(cookie);
+  const targetUrl = fileUrl.includes('/mod/resource/view.php')
+    ? `${fileUrl}${fileUrl.includes('?') ? '&' : '?'}redirect=1`
+    : fileUrl;
+
+  const { resp, finalUrl } = await fetchWithCookies(targetUrl, { jar, timeoutMs: 30000 });
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status} saat mengunduh materi.`);
+  }
+
+  const contentType = resp.headers.get('content-type') || 'application/octet-stream';
+  // Jika masih halaman HTML wrapper Moodle (/mod/resource/view.php tidak redirect langsung), cari link pluginfile.php
+  if (contentType.includes('text/html') && !finalUrl.includes('pluginfile.php')) {
+    const html = await resp.text();
+    const pfMatch = html.match(/href=["']([^"']*\/pluginfile\.php\/[^"']+)["']/i)
+      || html.match(/src=["']([^"']*\/pluginfile\.php\/[^"']+)["']/i);
+    if (!pfMatch) {
+      return { isHtmlPage: true, finalUrl };
+    }
+    return await downloadMoodleFile(new URL(pfMatch[1].replace(/&amp;/g, '&'), finalUrl).toString(), formatCookieHeader(jar), maxBytes);
+  }
+
+  const contentLen = Number(resp.headers.get('content-length') || 0);
+  if (contentLen > 0 && contentLen > maxBytes) {
+    try { await resp.body?.cancel(); } catch (_) {}
+    return { tooLarge: true, sizeBytes: contentLen, finalUrl };
+  }
+
+  const arrBuf = await resp.arrayBuffer();
+  const buffer = Buffer.from(arrBuf);
+  if (buffer.length > maxBytes) {
+    return { tooLarge: true, sizeBytes: buffer.length, finalUrl };
+  }
+
+  const cd = resp.headers.get('content-disposition') || '';
+  let fileName = '';
+  const fnStar = cd.match(/filename\*\s*=\s*UTF-8''([^;\r\n]+)/i);
+  const fnQuoted = cd.match(/filename\s*=\s*"?([^";\r\n]+)"?/i);
+  if (fnStar) {
+    try { fileName = decodeURIComponent(fnStar[1]); } catch (_) { fileName = fnStar[1]; }
+  } else if (fnQuoted) {
+    fileName = fnQuoted[1];
+  }
+  if (!fileName) {
+    try {
+      fileName = decodeURIComponent(new URL(finalUrl).pathname.split('/').pop() || 'materi');
+    } catch (_) {
+      fileName = 'materi';
+    }
+  }
+
+  return {
+    tooLarge: false,
+    buffer,
+    fileName: fileName.trim() || 'materi',
+    mimetype: contentType.split(';')[0].trim(),
+    sizeBytes: buffer.length,
+    finalUrl
+  };
+}
+
+export async function getRecentLmsMaterials(limit = 15) {
+  try {
+    const rows = await query(
+      `SELECT course_name, item_type, title, url, first_seen_at
+       FROM lms_seen_items
+       ORDER BY first_seen_at DESC
+       LIMIT ?`,
+      [Number(limit) || 15]
+    );
+    return rows || [];
+  } catch (_) {
+    return [];
+  }
+}
+
+export default {
+  decodeMimeHeader,
+  parseIcsEvents,
+  encryptSecret,
+  decryptSecret,
+  loginMoodleForToken,
+  loginMoodleWebSession,
+  verifyCookieMoodleSession,
+  ensureValidMoodleSession,
+  parseCourseActivities,
+  scanLmsMaterials,
+  markLmsItemSeen,
+  downloadMoodleFile,
+  getRecentLmsMaterials,
+  fetchUpcomingLmsEvents,
+  isExcludedEmail,
+  filterGmailEmails,
+  fetchRecentGmail,
+  getIntegrationStatus
+};
