@@ -1122,11 +1122,11 @@ export function extractDocumentForAi({ buffer, fileName = '', mimetype = '' }) {
   const lowerName = String(fileName || '').toLowerCase();
   const lowerMime = String(mimetype || '').toLowerCase();
 
-  if (lowerName.endsWith('.pptx') || lowerMime.includes('presentationml.presentation')) {
+  if (/\.(pptx|ppsx|potx|pptm|ppsm)$/i.test(lowerName) || lowerMime.includes('presentationml.')) {
     const text = extractPptxText(buffer);
     return { kind: 'pptx', text, attachment: null };
   }
-  if (lowerName.endsWith('.docx') || lowerMime.includes('wordprocessingml.document')) {
+  if (/\.(docx|docm|dotx)$/i.test(lowerName) || lowerMime.includes('wordprocessingml.')) {
     const text = extractDocxText(buffer);
     return { kind: 'docx', text, attachment: null };
   }
@@ -1140,6 +1140,13 @@ export function extractDocumentForAi({ buffer, fileName = '', mimetype = '' }) {
         name: fileName || 'materi.pdf'
       }
     };
+  }
+  // Fallback auto-detect jika file ternyata ZIP OpenXML (PPTX/PPSX/DOCX) dengan nama ekstensi tidak standar
+  if (Buffer.isBuffer(buffer) && buffer.length > 30 && buffer.readUInt32LE(0) === 0x04034b50) {
+    const pptText = extractPptxText(buffer);
+    if (pptText) return { kind: 'pptx', text: pptText, attachment: null };
+    const docText = extractDocxText(buffer);
+    if (docText) return { kind: 'docx', text: docText, attachment: null };
   }
   if (lowerMime.startsWith('text/') || /\.(txt|md|csv|json|js|py|java|c|cpp|html|sql)$/i.test(lowerName)) {
     return { kind: 'text', text: buffer.toString('utf8').slice(0, 24000), attachment: null };

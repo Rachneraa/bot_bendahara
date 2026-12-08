@@ -20,7 +20,7 @@ export function recordSentLmsDoc(stanzaId, meta) {
     ...meta,
     createdAt: Date.now()
   });
-  if (recentLmsDocs.size > 60) {
+  if (recentLmsDocs.size > 200) {
     const oldest = recentLmsDocs.keys().next().value;
     if (oldest) recentLmsDocs.delete(oldest);
   }
@@ -44,7 +44,7 @@ export function isSubstantiveMaterialQuestion(text = '') {
     return false;
   }
   if (clean.includes('?')) return true;
-  if (/\b(jelas(?:in|kan)|maksud(?:nya)?|rangkum(?:in|kan)?|ringkas(?:in|kan)?|apa(?:kah)?|kenapa|mengapa|bagaimana|gimana|contoh(?:nya)?|arti(?:nya)?|simpul(?:in|kan)|beda(?:nya)?|tolong|bantu|paham|bingung|poin|intinya|kerjain|kerjakan|jawab|hitung|analisis|selesaikan|buatkan|cek)\b/i.test(clean)) {
+  if (/\b(jelas(?:in|kan)|maksud(?:nya)?|rangkum(?:in|kan)?|ringkas(?:in|kan)?|apa(?:kah)?|kenapa|mengapa|bagaimana|gimana|contoh(?:nya)?|arti(?:nya)?|simpul(?:in|kan)|beda(?:nya)?|tolong|bantu|paham|bingung|poin|intinya|kerjain|kerjakan|jawab|hitung|analisis|selesaikan|buatkan|cek|lanjut(?:in|kan)?|terus|ulang(?:i)?|detail(?:nya)?|slide|halaman|nomor|bagian|kode(?:nya)?|program(?:nya)?|rumus(?:nya)?)\b/i.test(clean)) {
     return true;
   }
   return clean.split(/\s+/).length >= 3;
@@ -882,7 +882,7 @@ async function broadcastAnnouncement(sock, messageInfo, annText, reply) {
       if (meta && Array.isArray(meta.participants)) {
         mentions = meta.participants.map(p => p.id);
       }
-    } catch (_) {}
+    } catch (_) { }
     await reply(annText, mentions);
   } else {
     await reply(`✅ Pengumuman status perkuliahan berhasil dibuat!\n\n` + annText);
@@ -894,7 +894,7 @@ async function broadcastAnnouncement(sock, messageInfo, annText, reply) {
         if (meta && Array.isArray(meta.participants)) {
           mentions = meta.participants.map(p => p.id);
         }
-      } catch (_) {}
+      } catch (_) { }
       await sock.sendMessage(targetGroupJid, { text: annText, mentions });
     }
   }
@@ -1687,7 +1687,7 @@ export async function runNotificationTest(sock, messageInfo, reply) {
         mentions = meta.participants.map(p => p.id);
       }
     }
-  } catch (_) {}
+  } catch (_) { }
 
   await reply(testReport, mentions);
 }
@@ -1744,11 +1744,11 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
       return;
     }
 
-  switch (subCmd) {
-    case '':
-    case 'help':
-    case 'menu': {
-      const menuText = `
+    switch (subCmd) {
+      case '':
+      case 'help':
+      case 'menu': {
+        const menuText = `
 🤖 *PANDUAN PERINTAH BOT BENDAHARA & KELAS*
 
 *👑 PENGATURAN GRUP & PENGUJIAN*
@@ -1828,154 +1828,109 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
 
 🌐 _Anda juga dapat mengelola data lewat Web Dashboard._
 `.trim();
-      await reply(menuText);
-      break;
-    }
-
-    case 'setgroup': {
-      if (!isGroup) {
-        await reply('❌ Perintah ini hanya bisa dijalankan di dalam grup WhatsApp.');
-        return;
+        await reply(menuText);
+        break;
       }
-      await messageService.setSetting('target_group_jid', groupJid);
-      await reply(`✅ Berhasil! Grup ini didaftarkan sebagai *Grup Kelas Utama* untuk pengingat otomatis.\n\nID Grup: \`${groupJid}\``);
-      break;
-    }
 
-    case 'delgroup':
-    case 'unsetgroup': {
-      await messageService.setSetting('target_group_jid', '');
-      await reply('✅ Pendaftaran *Grup Kelas Utama* berhasil dihapus. Bot tidak akan mengirimkan pengingat jadwal ke grup ini lagi.');
-      break;
-    }
-
-    case 'settestgroup': {
-      if (!isGroup) {
-        await reply('❌ Perintah ini hanya bisa dijalankan di dalam grup WhatsApp.');
-        return;
-      }
-      await messageService.setSetting('test_group_jid', groupJid);
-      await reply(`🧪 Berhasil! Grup ini didaftarkan sebagai *Grup Testing / Uji Coba*.\n\nAnda dapat menguji fitur bot di sini tanpa mengganggu grup utama. Untuk simulasi pengingat jadwal, ketik:\n\`!bot test reminder\`\n\nID Grup Testing: \`${groupJid}\``);
-      break;
-    }
-
-    case 'deltestgroup':
-    case 'unsettestgroup': {
-      await messageService.setSetting('test_group_jid', '');
-      await reply('✅ Pendaftaran *Grup Testing* berhasil dihapus.');
-      break;
-    }
-
-    case 'test': {
-      const testAction = (args[2] || '').toLowerCase();
-      if (testAction === 'start') {
-        const session = await kasService.startTestSession();
-        await reply(
-          `🧪 *SESI UJI COBA RESMI DIMULAI!*\n\n` +
-          `• Snapshot Data: Mahasiswa ID *${session.maxM}*, Transaksi ID *${session.maxT}*, Jadwal ID *${session.maxS || 0}*\n` +
-          `• Waktu Mulai: ${new Date().toLocaleTimeString('id-ID')}\n\n` +
-          `Semua data mahasiswa, transaksi, dan jadwal baru yang dibuat mulai sekarang ditandai sebagai data tes.\n` +
-          `Silakan ikuti skenario pengujian fitur.\n\n` +
-          `👉 *Selesai uji coba?* Cukup ketik:\n\`!bot test reset\`\nuntuk menghapus bersih semua data tes ini!`
-        );
-      } else if (testAction === 'reset' || testAction === 'cleanup') {
-        const res = await kasService.resetTestSession();
-        if (!res.success) {
-          await reply(`⚠️ ${res.message}\nKetik \`!bot test start\` untuk membuka sesi uji coba baru.`);
-        } else {
-          const summary = await kasService.getSaldoSummary();
-          await reply(
-            `🧹 *PEMBERSIHAN DATA TES SELESAI!*\n\n` +
-            `• Mahasiswa tes dihapus: *${res.deletedMembers} orang*\n` +
-            `• Transaksi kas tes dihapus: *${res.deletedTransactions} transaksi*\n` +
-            `• Catatan iuran tes dihapus: *${res.deletedIuran} catatan*\n` +
-            `• Jadwal kuliah tes dihapus: *${res.deletedSchedules || 0} jadwal*\n\n` +
-            `💎 Sisa Saldo Kas Bersih: *${formatter.formatRupiah(summary.saldo)}*\n` +
-            `✅ Database telah bersih kembali ke kondisi semula sebelum sesi uji coba dimulai!`
-          );
-        }
-      } else if (testAction === 'status') {
-        const status = await kasService.getTestSessionStatus();
-        if (!status.active) {
-          await reply('ℹ️ Saat ini belum ada sesi uji coba yang aktif.\nKetik `!bot test start` untuk memulai.');
-        } else {
-          await reply(
-            `🧪 *STATUS SESI UJI COBA AKTIF*\n\n` +
-            `• Waktu mulai: ${status.startedAt}\n` +
-            `• Mahasiswa baru yang dibuat: *${status.testMembersCount} orang*\n` +
-            `• Transaksi kas yang dibuat: *${status.testTxCount} transaksi*\n` +
-            `• Jadwal baru yang dibuat: *${status.testSchedulesCount || 0} jadwal*\n\n` +
-            `Ketik \`!bot test reset\` kapan saja untuk menghapus semua data tes ini.`
-          );
-        }
-      } else if (['reminder', 'notif', 'tes', 'test'].includes(testAction)) {
-        await runNotificationTest(sock, messageInfo, reply);
-      } else {
-        await reply(
-          'ℹ️ *MENU PERINTAH PENGUJIAN (TEST SUITE):*\n\n' +
-          '• `!bot notif tes` : Uji coba & simulasi seluruh format pengingat bot (harian, H-3 jam & ujian).\n' +
-          '• `!bot test start` : Memulai sesi uji coba (merekam snapshot database).\n' +
-          '• `!bot test status` : Cek jumlah data tes yang dibuat selama sesi.\n' +
-          '• `!bot test reminder` : Kirim simulasi pengingat jadwal kuliah ke grup testing.\n' +
-          '• `!bot test reset` : Hapus seluruh data tes & pulihkan database bersih!'
-        );
-      }
-      break;
-    }
-
-    case 'notif': {
-      await runNotificationTest(sock, messageInfo, reply);
-      break;
-    }
-
-    case 'tampil': {
-      const target = (firstToken === '!tampil' ? args[1] : args[2] || '').toLowerCase();
-      if (target === 'nim') {
-        const members = await kasService.getMembers();
-        if (members.length === 0) {
-          await reply('ℹ️ Belum ada anggota kelas yang terdaftar.');
+      case 'setgroup': {
+        if (!isGroup) {
+          await reply('❌ Perintah ini hanya bisa dijalankan di dalam grup WhatsApp.');
           return;
         }
-        let listText = `📋 *DAFTAR MAHASISWA & NIM (${members.length})*\n\n`;
-        members.forEach((m, idx) => {
-          const nimTag = m.nim ? `[${m.nim}]` : `[-]`;
-          listText += `${idx + 1}. ${nimTag} *${m.name}* ${m.is_active ? '' : '(Nonaktif)'}\n`;
-        });
-        await reply(listText.trim());
-      } else {
-        await reply('❌ Format perintah salah! Gunakan: `!tampil nim`');
+        await messageService.setSetting('target_group_jid', groupJid);
+        await reply(`✅ Berhasil! Grup ini didaftarkan sebagai *Grup Kelas Utama* untuk pengingat otomatis.\n\nID Grup: \`${groupJid}\``);
+        break;
       }
-      break;
-    }
 
-    case 'member': {
-      const action = (args[2] || '').toLowerCase();
-      if (action === 'list') {
-        const isNimMode = (args[3] || '').toLowerCase() === 'nim';
-        const members = await kasService.getMembers();
-        if (members.length === 0) {
-          await reply('ℹ️ Belum ada anggota kelas yang terdaftar.');
+      case 'delgroup':
+      case 'unsetgroup': {
+        await messageService.setSetting('target_group_jid', '');
+        await reply('✅ Pendaftaran *Grup Kelas Utama* berhasil dihapus. Bot tidak akan mengirimkan pengingat jadwal ke grup ini lagi.');
+        break;
+      }
+
+      case 'settestgroup': {
+        if (!isGroup) {
+          await reply('❌ Perintah ini hanya bisa dijalankan di dalam grup WhatsApp.');
           return;
         }
-        let listText = isNimMode 
-          ? `📋 *DAFTAR MAHASISWA & NIM (${members.length})*\n\n`
-          : `📋 *DAFTAR ANGGOTA KELAS (${members.length})*\n\n`;
+        await messageService.setSetting('test_group_jid', groupJid);
+        await reply(`🧪 Berhasil! Grup ini didaftarkan sebagai *Grup Testing / Uji Coba*.\n\nAnda dapat menguji fitur bot di sini tanpa mengganggu grup utama. Untuk simulasi pengingat jadwal, ketik:\n\`!bot test reminder\`\n\nID Grup Testing: \`${groupJid}\``);
+        break;
+      }
 
-        members.forEach((m, idx) => {
-          if (isNimMode) {
-            const nimTag = m.nim ? `[${m.nim}]` : `[-]`;
-            listText += `${idx + 1}. ${nimTag} *${m.name}* ${m.is_active ? '' : '(Nonaktif)'}\n`;
+      case 'deltestgroup':
+      case 'unsettestgroup': {
+        await messageService.setSetting('test_group_jid', '');
+        await reply('✅ Pendaftaran *Grup Testing* berhasil dihapus.');
+        break;
+      }
+
+      case 'test': {
+        const testAction = (args[2] || '').toLowerCase();
+        if (testAction === 'start') {
+          const session = await kasService.startTestSession();
+          await reply(
+            `🧪 *SESI UJI COBA RESMI DIMULAI!*\n\n` +
+            `• Snapshot Data: Mahasiswa ID *${session.maxM}*, Transaksi ID *${session.maxT}*, Jadwal ID *${session.maxS || 0}*\n` +
+            `• Waktu Mulai: ${new Date().toLocaleTimeString('id-ID')}\n\n` +
+            `Semua data mahasiswa, transaksi, dan jadwal baru yang dibuat mulai sekarang ditandai sebagai data tes.\n` +
+            `Silakan ikuti skenario pengujian fitur.\n\n` +
+            `👉 *Selesai uji coba?* Cukup ketik:\n\`!bot test reset\`\nuntuk menghapus bersih semua data tes ini!`
+          );
+        } else if (testAction === 'reset' || testAction === 'cleanup') {
+          const res = await kasService.resetTestSession();
+          if (!res.success) {
+            await reply(`⚠️ ${res.message}\nKetik \`!bot test start\` untuk membuka sesi uji coba baru.`);
           } else {
-            listText += `${idx + 1}. [ID: ${m.id}] *${m.name}* ${m.is_active ? '' : '(Nonaktif)'}\n`;
+            const summary = await kasService.getSaldoSummary();
+            await reply(
+              `🧹 *PEMBERSIHAN DATA TES SELESAI!*\n\n` +
+              `• Mahasiswa tes dihapus: *${res.deletedMembers} orang*\n` +
+              `• Transaksi kas tes dihapus: *${res.deletedTransactions} transaksi*\n` +
+              `• Catatan iuran tes dihapus: *${res.deletedIuran} catatan*\n` +
+              `• Jadwal kuliah tes dihapus: *${res.deletedSchedules || 0} jadwal*\n\n` +
+              `💎 Sisa Saldo Kas Bersih: *${formatter.formatRupiah(summary.saldo)}*\n` +
+              `✅ Database telah bersih kembali ke kondisi semula sebelum sesi uji coba dimulai!`
+            );
           }
-        });
-        await reply(listText.trim());
-      } else if (action === 'nim') {
-        const targetParam = args[3];
-        const nimParam = args[4];
+        } else if (testAction === 'status') {
+          const status = await kasService.getTestSessionStatus();
+          if (!status.active) {
+            await reply('ℹ️ Saat ini belum ada sesi uji coba yang aktif.\nKetik `!bot test start` untuk memulai.');
+          } else {
+            await reply(
+              `🧪 *STATUS SESI UJI COBA AKTIF*\n\n` +
+              `• Waktu mulai: ${status.startedAt}\n` +
+              `• Mahasiswa baru yang dibuat: *${status.testMembersCount} orang*\n` +
+              `• Transaksi kas yang dibuat: *${status.testTxCount} transaksi*\n` +
+              `• Jadwal baru yang dibuat: *${status.testSchedulesCount || 0} jadwal*\n\n` +
+              `Ketik \`!bot test reset\` kapan saja untuk menghapus semua data tes ini.`
+            );
+          }
+        } else if (['reminder', 'notif', 'tes', 'test'].includes(testAction)) {
+          await runNotificationTest(sock, messageInfo, reply);
+        } else {
+          await reply(
+            'ℹ️ *MENU PERINTAH PENGUJIAN (TEST SUITE):*\n\n' +
+            '• `!bot notif tes` : Uji coba & simulasi seluruh format pengingat bot (harian, H-3 jam & ujian).\n' +
+            '• `!bot test start` : Memulai sesi uji coba (merekam snapshot database).\n' +
+            '• `!bot test status` : Cek jumlah data tes yang dibuat selama sesi.\n' +
+            '• `!bot test reminder` : Kirim simulasi pengingat jadwal kuliah ke grup testing.\n' +
+            '• `!bot test reset` : Hapus seluruh data tes & pulihkan database bersih!'
+          );
+        }
+        break;
+      }
 
-        // Jika hanya !bot member nim tanpa parameter, tampilkan list ber-NIM
-        if (!targetParam) {
+      case 'notif': {
+        await runNotificationTest(sock, messageInfo, reply);
+        break;
+      }
+
+      case 'tampil': {
+        const target = (firstToken === '!tampil' ? args[1] : args[2] || '').toLowerCase();
+        if (target === 'nim') {
           const members = await kasService.getMembers();
           if (members.length === 0) {
             await reply('ℹ️ Belum ada anggota kelas yang terdaftar.');
@@ -1987,55 +1942,100 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
             listText += `${idx + 1}. ${nimTag} *${m.name}* ${m.is_active ? '' : '(Nonaktif)'}\n`;
           });
           await reply(listText.trim());
-          return;
-        }
-
-        if (!nimParam) {
-          await reply('❌ Format salah!\nGunakan: `!bot member nim <nama/id> <nim>`\nContoh: `!bot member nim kiki 10123026`');
-          return;
-        }
-
-        const res = await kasService.updateMemberNim(targetParam, nimParam);
-        if (res.success) {
-          await reply(`✅ Berhasil! NIM untuk *${res.member.name}* telah diatur menjadi *${res.member.nim}*.`);
-        } else if (res.status === 'ambiguous') {
-          const candList = res.matches.map((c, i) => `${i + 1}. *${c.name}* (ID: ${c.id})`).join('\n');
-          await reply(
-            `⚠️ Ditemukan beberapa nama yang mirip dengan "*${targetParam}*":\n${candList}\n\n` +
-            `Gunakan ID untuk lebih spesifik, contoh:\n\`!bot member nim ${res.matches[0].id} ${nimParam}\``
-          );
         } else {
-          await reply(`❌ Mahasiswa dengan nama/ID "*${targetParam}*" tidak ditemukan.`);
+          await reply('❌ Format perintah salah! Gunakan: `!tampil nim`');
         }
-      } else if (action === 'tambah') {
-        const raw = args.slice(3).join(' ');
-        if (!raw) {
-          await reply('❌ Format salah! Gunakan: `!bot member tambah <nama>` atau pisahkan koma untuk banyak nama');
-          return;
-        }
-        const names = raw.split(',').map(n => n.trim()).filter(Boolean);
-        if (names.length === 1) {
-          const newId = await kasService.addMember({ name: names[0] });
-          await reply(`✅ Anggota berhasil ditambahkan!\nID: *${newId}*\nNama: *${names[0]}*`);
-        } else {
-          const count = await kasService.addBulkMembers(names.map(n => ({ name: n })));
-          await reply(`✅ Berhasil menambahkan *${count} mahasiswa* sekaligus ke kelas!`);
-        }
-      } else {
-        await reply('❌ Format salah! Pilihan:\n`!bot member list`\n`!tampil nim` (atau `!bot member list nim`)\n`!bot member nim <nama> <nim>`\n`!bot member tambah <nama>`');
+        break;
       }
-      break;
-    }
 
-    case 'kas': {
-      const action = (args[2] || '').toLowerCase();
+      case 'member': {
+        const action = (args[2] || '').toLowerCase();
+        if (action === 'list') {
+          const isNimMode = (args[3] || '').toLowerCase() === 'nim';
+          const members = await kasService.getMembers();
+          if (members.length === 0) {
+            await reply('ℹ️ Belum ada anggota kelas yang terdaftar.');
+            return;
+          }
+          let listText = isNimMode
+            ? `📋 *DAFTAR MAHASISWA & NIM (${members.length})*\n\n`
+            : `📋 *DAFTAR ANGGOTA KELAS (${members.length})*\n\n`;
 
-      if (action === 'saldo') {
-        const summary = await kasService.getSaldoSummary();
-        const monthly = await kasService.getMonthlyStatus();
-        const lastExpense = await kasService.getLastExpense();
+          members.forEach((m, idx) => {
+            if (isNimMode) {
+              const nimTag = m.nim ? `[${m.nim}]` : `[-]`;
+              listText += `${idx + 1}. ${nimTag} *${m.name}* ${m.is_active ? '' : '(Nonaktif)'}\n`;
+            } else {
+              listText += `${idx + 1}. [ID: ${m.id}] *${m.name}* ${m.is_active ? '' : '(Nonaktif)'}\n`;
+            }
+          });
+          await reply(listText.trim());
+        } else if (action === 'nim') {
+          const targetParam = args[3];
+          const nimParam = args[4];
 
-        let text = `
+          // Jika hanya !bot member nim tanpa parameter, tampilkan list ber-NIM
+          if (!targetParam) {
+            const members = await kasService.getMembers();
+            if (members.length === 0) {
+              await reply('ℹ️ Belum ada anggota kelas yang terdaftar.');
+              return;
+            }
+            let listText = `📋 *DAFTAR MAHASISWA & NIM (${members.length})*\n\n`;
+            members.forEach((m, idx) => {
+              const nimTag = m.nim ? `[${m.nim}]` : `[-]`;
+              listText += `${idx + 1}. ${nimTag} *${m.name}* ${m.is_active ? '' : '(Nonaktif)'}\n`;
+            });
+            await reply(listText.trim());
+            return;
+          }
+
+          if (!nimParam) {
+            await reply('❌ Format salah!\nGunakan: `!bot member nim <nama/id> <nim>`\nContoh: `!bot member nim kiki 10123026`');
+            return;
+          }
+
+          const res = await kasService.updateMemberNim(targetParam, nimParam);
+          if (res.success) {
+            await reply(`✅ Berhasil! NIM untuk *${res.member.name}* telah diatur menjadi *${res.member.nim}*.`);
+          } else if (res.status === 'ambiguous') {
+            const candList = res.matches.map((c, i) => `${i + 1}. *${c.name}* (ID: ${c.id})`).join('\n');
+            await reply(
+              `⚠️ Ditemukan beberapa nama yang mirip dengan "*${targetParam}*":\n${candList}\n\n` +
+              `Gunakan ID untuk lebih spesifik, contoh:\n\`!bot member nim ${res.matches[0].id} ${nimParam}\``
+            );
+          } else {
+            await reply(`❌ Mahasiswa dengan nama/ID "*${targetParam}*" tidak ditemukan.`);
+          }
+        } else if (action === 'tambah') {
+          const raw = args.slice(3).join(' ');
+          if (!raw) {
+            await reply('❌ Format salah! Gunakan: `!bot member tambah <nama>` atau pisahkan koma untuk banyak nama');
+            return;
+          }
+          const names = raw.split(',').map(n => n.trim()).filter(Boolean);
+          if (names.length === 1) {
+            const newId = await kasService.addMember({ name: names[0] });
+            await reply(`✅ Anggota berhasil ditambahkan!\nID: *${newId}*\nNama: *${names[0]}*`);
+          } else {
+            const count = await kasService.addBulkMembers(names.map(n => ({ name: n })));
+            await reply(`✅ Berhasil menambahkan *${count} mahasiswa* sekaligus ke kelas!`);
+          }
+        } else {
+          await reply('❌ Format salah! Pilihan:\n`!bot member list`\n`!tampil nim` (atau `!bot member list nim`)\n`!bot member nim <nama> <nim>`\n`!bot member tambah <nama>`');
+        }
+        break;
+      }
+
+      case 'kas': {
+        const action = (args[2] || '').toLowerCase();
+
+        if (action === 'saldo') {
+          const summary = await kasService.getSaldoSummary();
+          const monthly = await kasService.getMonthlyStatus();
+          const lastExpense = await kasService.getLastExpense();
+
+          let text = `
 💰 *RINGKASAN BUKU KAS KELAS*
 
 💵 *Total Pemasukan*   : ${formatter.formatRupiah(summary.totalMasuk)}
@@ -2049,359 +2049,270 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
 • ❌ *Belum* : ${monthly.totalUnpaid} Mahasiswa
 `.trim();
 
-        if (lastExpense) {
-          text += `\n\n🏷️ *Pengeluaran Terakhir:*\n• ${lastExpense.description} (*${formatter.formatRupiah(lastExpense.amount)}*)`;
-        }
-
-        await reply(text);
-      } else if (action === 'masuk') {
-        const entries = parseKasEntries(rawText);
-
-        if (entries.length === 0) {
-          await reply(
-            '❌ Format salah!\n\n' +
-            '*Contoh 1 Mahasiswa:*\n`!bot kas masuk 10000 Rouf`\n\n' +
-            '*Contoh Banyak Mahasiswa (Bebas Baris/Poin):*\n' +
-            '!bot kas masuk\n' +
-            '- 10k Rouf\n' +
-            '- 10000 Budi\n' +
-            '- 10k Siti'
-          );
-          return;
-        }
-
-        const activePeriod = await kasService.getActiveKasPeriod();
-        const targetMonth = activePeriod.month;
-        const targetYear = activePeriod.year;
-
-        const successList = [];
-        const ambiguousList = [];
-        const notFoundList = [];
-        const invalidList = [];
-
-        for (const entry of entries) {
-          if (!entry.amount || entry.amount <= 0) {
-            invalidList.push(entry);
-            continue;
+          if (lastExpense) {
+            text += `\n\n🏷️ *Pengeluaran Terakhir:*\n• ${lastExpense.description} (*${formatter.formatRupiah(lastExpense.amount)}*)`;
           }
 
+          await reply(text);
+        } else if (action === 'masuk') {
+          const entries = parseKasEntries(rawText);
+
+          if (entries.length === 0) {
+            await reply(
+              '❌ Format salah!\n\n' +
+              '*Contoh 1 Mahasiswa:*\n`!bot kas masuk 10000 Rouf`\n\n' +
+              '*Contoh Banyak Mahasiswa (Bebas Baris/Poin):*\n' +
+              '!bot kas masuk\n' +
+              '- 10k Rouf\n' +
+              '- 10000 Budi\n' +
+              '- 10k Siti'
+            );
+            return;
+          }
+
+          const activePeriod = await kasService.getActiveKasPeriod();
+          const targetMonth = activePeriod.month;
+          const targetYear = activePeriod.year;
+
+          const successList = [];
+          const ambiguousList = [];
+          const notFoundList = [];
+          const invalidList = [];
+
+          for (const entry of entries) {
+            if (!entry.amount || entry.amount <= 0) {
+              invalidList.push(entry);
+              continue;
+            }
+
+            const matchResult = await kasService.searchMemberFuzzy(entry.name);
+
+            if (matchResult.status === 'single') {
+              const member = matchResult.matches[0];
+              const rec = await kasService.recordIuranMonthly({
+                member_id: member.id,
+                month: targetMonth,
+                year: targetYear,
+                amount: entry.amount,
+                created_by: senderNumber,
+                source: 'bot_wa'
+              });
+              successList.push({
+                member,
+                amount: entry.amount,
+                inputName: entry.name,
+                isTypo: matchResult.type === 'fuzzy',
+                isLunas: rec.isLunas,
+                allocated: rec.allocated,
+                credit: rec.credit,
+                target: rec.target,
+                remaining: rec.remaining,
+                monthName: rec.monthName,
+                year: rec.year
+              });
+            } else if (matchResult.status === 'ambiguous') {
+              ambiguousList.push({
+                amount: entry.amount,
+                inputName: entry.name,
+                candidates: matchResult.matches
+              });
+            } else {
+              notFoundList.push({
+                amount: entry.amount,
+                inputName: entry.name
+              });
+            }
+          }
+
+          const summary = await kasService.getSaldoSummary();
+
+          // 1. Jika hanya 1 entri dan sukses
+          if (entries.length === 1 && successList.length === 1) {
+            const s = successList[0];
+            const typoNote = s.isTypo ? ` _(Otomatis mencocokkan dari '${s.inputName}')_` : '';
+            const rolloverText = s.credit > 0 ? ` _(+${formatter.formatRupiah(s.credit)} masuk ke bulan berikutnya)_` : '';
+            const statusText = s.isLunas
+              ? `🎉 *Lunas*${rolloverText}`
+              : `🟡 *Cicilan* (Masuk: ${formatter.formatRupiah(s.allocated)} / Target ${formatter.formatRupiah(s.target)} — Kurang: *${formatter.formatRupiah(s.remaining)}*)`;
+            await reply(
+              `✅ *KAS MASUK BERHASIL DICATAT*\n\n` +
+              `👤 Anggota: *${s.member.name}*${typoNote}\n` +
+              `💵 Jumlah : *${formatter.formatRupiah(s.amount)}*\n` +
+              `📊 Status : ${statusText}\n` +
+              `📅 Periode: Bulan ${s.monthName} (${s.year})\n` +
+              `💎 Saldo Kas Kini: *${formatter.formatRupiah(summary.saldo)}*`
+            );
+            return;
+          }
+
+          // 1b. Jika hanya 1 entri dan tidak ditemukan
+          if (entries.length === 1 && notFoundList.length === 1) {
+            await reply(`❌ Nama "*${notFoundList[0].inputName}*" tidak terdaftar, harap cek ulang atau tambahkan baru di Data Mahasiswa.`);
+            return;
+          }
+
+          // 2. Susun laporan rekap gabungan
+          let report = `💰 *REKAP PENCATATAN KAS MASUK*\n`;
+
+          if (successList.length > 0) {
+            report += `\n✅ *BERHASIL DICATAT (${successList.length}):*\n`;
+            successList.forEach((s, idx) => {
+              const typoNote = s.isTypo ? ` _(dari '${s.inputName}')_` : '';
+              const rolloverText = s.credit > 0 ? ` (+${formatter.formatRupiah(s.credit)} ke bulan berikutnya)` : '';
+              const statusLabel = s.isLunas ? `Lunas${rolloverText}` : `Cicil (Kurang ${formatter.formatRupiah(s.remaining)})`;
+              report += `${idx + 1}. *${s.member.name}* (${formatter.formatRupiah(s.amount)}) - ${statusLabel}${typoNote}\n`;
+            });
+            report += `💎 Saldo Kas Kini: *${formatter.formatRupiah(summary.saldo)}*\n`;
+          }
+
+          if (notFoundList.length > 0) {
+            report += `\n❌ *TIDAK TERDAFTAR (${notFoundList.length}):*\n`;
+            notFoundList.forEach((nf) => {
+              report += `• Nama "*${nf.inputName}*" (${formatter.formatRupiah(nf.amount)}) tidak terdaftar, harap cek ulang atau tambahkan baru.\n`;
+            });
+          }
+
+          if (invalidList.length > 0) {
+            report += `\n⚠️ *NOMINAL TIDAK VALID (${invalidList.length}):*\n`;
+            invalidList.forEach((inv) => {
+              report += `• "${inv.originalLine}" (Nominal tidak terbaca)\n`;
+            });
+          }
+
+          // 3. Jika ada nama yang ambigu, buka sesi interaktif
+          if (ambiguousList.length > 0) {
+            const sessionKey = `${fromJid}_${senderNumber}`;
+            pendingAmbiguousSessions.set(sessionKey, {
+              queue: ambiguousList,
+              createdAt: Date.now()
+            });
+
+            const firstAmb = ambiguousList[0];
+            let candList = firstAmb.candidates.map((c, i) => `[${i + 1}] *${c.name}*`).join('\n');
+
+            report += `\n⚠️ *KONFIRMASI DIPERLUKAN (1 dari ${ambiguousList.length}):*\n`;
+            report += `Nama "*${firstAmb.inputName}*" (${formatter.formatRupiah(firstAmb.amount)}) cocok dengan ${firstAmb.candidates.length} mahasiswa:\n`;
+            report += `${candList}\n\n`;
+            report += `👉 _Balas chat ini dengan angka pilihan (*1* sampai *${firstAmb.candidates.length}*), atau ketik *batal*._`;
+          }
+
+          await reply(report.trim());
+        } else if (action === 'keluar') {
+          const amountStr = args[3];
+          const nominal = parseAmount(amountStr);
+          const desc = args.slice(4).join(' ').trim();
+
+          if (!nominal || nominal <= 0 || !desc) {
+            await reply('❌ Format salah!\nGunakan: `!bot kas keluar <nominal> <keterangan>`\nContoh: `!bot kas keluar 25000 Beli spidol & penghapus`');
+            return;
+          }
+
+          await kasService.addTransaction({
+            type: 'keluar',
+            amount: nominal,
+            description: desc,
+            source: 'bot_wa',
+            created_by: senderNumber
+          });
+
+          const summary = await kasService.getSaldoSummary();
+          await reply(`✅ *PENGELUARAN KAS DICATAT*\n\n📝 Ket    : *${desc}*\n💸 Jumlah : *${formatter.formatRupiah(nominal)}*\n💎 Saldo Kas Kini: *${formatter.formatRupiah(summary.saldo)}*`);
+        } else if (action === 'koreksi' || action === 'edit' || action === 'ubah') {
+          const rawParams = args.slice(3).join(' ').trim();
+          const entries = formatter.parseKasEntries(rawParams);
+
+          if (entries.length === 0) {
+            await reply(
+              '❌ Format koreksi salah!\n\n' +
+              '*Gunakan:*\n`!bot kas koreksi <nama> <nominal_baru>`\n' +
+              'atau\n`!bot kas koreksi <nominal_baru> <nama>`\n\n' +
+              '*Contoh:*\n' +
+              '• `!bot kas koreksi kiki 10000`\n' +
+              '• `!bot kas koreksi kiki 10k`\n' +
+              '• `!bot kas koreksi 10k kiki`\n' +
+              '• `!bot kas koreksi kiki 0` _(reset ke 0 jika salah catat)_'
+            );
+            return;
+          }
+
+          const entry = entries[0];
           const matchResult = await kasService.searchMemberFuzzy(entry.name);
 
-          if (matchResult.status === 'single') {
-            const member = matchResult.matches[0];
-            const rec = await kasService.recordIuranMonthly({
-              member_id: member.id,
-              month: targetMonth,
-              year: targetYear,
-              amount: entry.amount,
-              created_by: senderNumber,
-              source: 'bot_wa'
-            });
-            successList.push({
-              member,
-              amount: entry.amount,
-              inputName: entry.name,
-              isTypo: matchResult.type === 'fuzzy',
-              isLunas: rec.isLunas,
-              allocated: rec.allocated,
-              credit: rec.credit,
-              target: rec.target,
-              remaining: rec.remaining,
-              monthName: rec.monthName,
-              year: rec.year
-            });
-          } else if (matchResult.status === 'ambiguous') {
-            ambiguousList.push({
-              amount: entry.amount,
-              inputName: entry.name,
-              candidates: matchResult.matches
-            });
-          } else {
-            notFoundList.push({
-              amount: entry.amount,
-              inputName: entry.name
-            });
+          if (matchResult.status === 'not_found' || matchResult.matches.length === 0) {
+            await reply(`❌ Mahasiswa dengan nama "*${entry.name}*" tidak ditemukan. Pastikan nama sesuai data kelas.`);
+            return;
           }
-        }
 
-        const summary = await kasService.getSaldoSummary();
+          if (matchResult.status === 'ambiguous' && matchResult.matches.length > 1) {
+            const candList = matchResult.matches.map((c, i) => `${i + 1}. *${c.name}*`).join('\n');
+            await reply(
+              `⚠️ Ditemukan beberapa nama yang mirip dengan "*${entry.name}*":\n${candList}\n\n` +
+              `Silakan ketik nama lebih spesifik, contoh:\n` +
+              `\`!bot kas koreksi ${matchResult.matches[0].name} ${entry.amount}\``
+            );
+            return;
+          }
 
-        // 1. Jika hanya 1 entri dan sukses
-        if (entries.length === 1 && successList.length === 1) {
-          const s = successList[0];
-          const typoNote = s.isTypo ? ` _(Otomatis mencocokkan dari '${s.inputName}')_` : '';
-          const rolloverText = s.credit > 0 ? ` _(+${formatter.formatRupiah(s.credit)} masuk ke bulan berikutnya)_` : '';
-          const statusText = s.isLunas
+          const member = matchResult.matches[0];
+          const activePeriod = await kasService.getActiveKasPeriod();
+          const targetMonth = activePeriod.month;
+          const targetYear = activePeriod.year;
+
+          const result = await kasService.correctMemberIuran({
+            member_id: member.id,
+            new_amount: entry.amount,
+            month: targetMonth,
+            year: targetYear,
+            created_by: senderNumber,
+            source: 'bot_wa'
+          });
+
+          if (result.unchanged) {
+            await reply(`ℹ️ Nominal iuran *${member.name}* sudah bernilai *${formatter.formatRupiah(result.newAmount)}*, tidak ada perubahan.`);
+            return;
+          }
+
+          const summary = await kasService.getSaldoSummary();
+          const diffText = result.diff < 0
+            ? `🔴 Berkurang: -${formatter.formatRupiah(Math.abs(result.diff))}`
+            : `🟢 Bertambah: +${formatter.formatRupiah(result.diff)}`;
+
+          const rolloverText = result.credit > 0 ? ` _(+${formatter.formatRupiah(result.credit)} masuk ke bulan berikutnya)_` : '';
+          const statusText = result.isLunas
             ? `🎉 *Lunas*${rolloverText}`
-            : `🟡 *Cicilan* (Masuk: ${formatter.formatRupiah(s.allocated)} / Target ${formatter.formatRupiah(s.target)} — Kurang: *${formatter.formatRupiah(s.remaining)}*)`;
-          await reply(
-            `✅ *KAS MASUK BERHASIL DICATAT*\n\n` +
-            `👤 Anggota: *${s.member.name}*${typoNote}\n` +
-            `💵 Jumlah : *${formatter.formatRupiah(s.amount)}*\n` +
-            `📊 Status : ${statusText}\n` +
-            `📅 Periode: Bulan ${s.monthName} (${s.year})\n` +
-            `💎 Saldo Kas Kini: *${formatter.formatRupiah(summary.saldo)}*`
-          );
-          return;
-        }
-
-        // 1b. Jika hanya 1 entri dan tidak ditemukan
-        if (entries.length === 1 && notFoundList.length === 1) {
-          await reply(`❌ Nama "*${notFoundList[0].inputName}*" tidak terdaftar, harap cek ulang atau tambahkan baru di Data Mahasiswa.`);
-          return;
-        }
-
-        // 2. Susun laporan rekap gabungan
-        let report = `💰 *REKAP PENCATATAN KAS MASUK*\n`;
-
-        if (successList.length > 0) {
-          report += `\n✅ *BERHASIL DICATAT (${successList.length}):*\n`;
-          successList.forEach((s, idx) => {
-            const typoNote = s.isTypo ? ` _(dari '${s.inputName}')_` : '';
-            const rolloverText = s.credit > 0 ? ` (+${formatter.formatRupiah(s.credit)} ke bulan berikutnya)` : '';
-            const statusLabel = s.isLunas ? `Lunas${rolloverText}` : `Cicil (Kurang ${formatter.formatRupiah(s.remaining)})`;
-            report += `${idx + 1}. *${s.member.name}* (${formatter.formatRupiah(s.amount)}) - ${statusLabel}${typoNote}\n`;
-          });
-          report += `💎 Saldo Kas Kini: *${formatter.formatRupiah(summary.saldo)}*\n`;
-        }
-
-        if (notFoundList.length > 0) {
-          report += `\n❌ *TIDAK TERDAFTAR (${notFoundList.length}):*\n`;
-          notFoundList.forEach((nf) => {
-            report += `• Nama "*${nf.inputName}*" (${formatter.formatRupiah(nf.amount)}) tidak terdaftar, harap cek ulang atau tambahkan baru.\n`;
-          });
-        }
-
-        if (invalidList.length > 0) {
-          report += `\n⚠️ *NOMINAL TIDAK VALID (${invalidList.length}):*\n`;
-          invalidList.forEach((inv) => {
-            report += `• "${inv.originalLine}" (Nominal tidak terbaca)\n`;
-          });
-        }
-
-        // 3. Jika ada nama yang ambigu, buka sesi interaktif
-        if (ambiguousList.length > 0) {
-          const sessionKey = `${fromJid}_${senderNumber}`;
-          pendingAmbiguousSessions.set(sessionKey, {
-            queue: ambiguousList,
-            createdAt: Date.now()
-          });
-
-          const firstAmb = ambiguousList[0];
-          let candList = firstAmb.candidates.map((c, i) => `[${i + 1}] *${c.name}*`).join('\n');
-
-          report += `\n⚠️ *KONFIRMASI DIPERLUKAN (1 dari ${ambiguousList.length}):*\n`;
-          report += `Nama "*${firstAmb.inputName}*" (${formatter.formatRupiah(firstAmb.amount)}) cocok dengan ${firstAmb.candidates.length} mahasiswa:\n`;
-          report += `${candList}\n\n`;
-          report += `👉 _Balas chat ini dengan angka pilihan (*1* sampai *${firstAmb.candidates.length}*), atau ketik *batal*._`;
-        }
-
-        await reply(report.trim());
-      } else if (action === 'keluar') {
-        const amountStr = args[3];
-        const nominal = parseAmount(amountStr);
-        const desc = args.slice(4).join(' ').trim();
-
-        if (!nominal || nominal <= 0 || !desc) {
-          await reply('❌ Format salah!\nGunakan: `!bot kas keluar <nominal> <keterangan>`\nContoh: `!bot kas keluar 25000 Beli spidol & penghapus`');
-          return;
-        }
-
-        await kasService.addTransaction({
-          type: 'keluar',
-          amount: nominal,
-          description: desc,
-          source: 'bot_wa',
-          created_by: senderNumber
-        });
-
-        const summary = await kasService.getSaldoSummary();
-        await reply(`✅ *PENGELUARAN KAS DICATAT*\n\n📝 Ket    : *${desc}*\n💸 Jumlah : *${formatter.formatRupiah(nominal)}*\n💎 Saldo Kas Kini: *${formatter.formatRupiah(summary.saldo)}*`);
-      } else if (action === 'koreksi' || action === 'edit' || action === 'ubah') {
-        const rawParams = args.slice(3).join(' ').trim();
-        const entries = formatter.parseKasEntries(rawParams);
-
-        if (entries.length === 0) {
-          await reply(
-            '❌ Format koreksi salah!\n\n' +
-            '*Gunakan:*\n`!bot kas koreksi <nama> <nominal_baru>`\n' +
-            'atau\n`!bot kas koreksi <nominal_baru> <nama>`\n\n' +
-            '*Contoh:*\n' +
-            '• `!bot kas koreksi kiki 10000`\n' +
-            '• `!bot kas koreksi kiki 10k`\n' +
-            '• `!bot kas koreksi 10k kiki`\n' +
-            '• `!bot kas koreksi kiki 0` _(reset ke 0 jika salah catat)_'
-          );
-          return;
-        }
-
-        const entry = entries[0];
-        const matchResult = await kasService.searchMemberFuzzy(entry.name);
-
-        if (matchResult.status === 'not_found' || matchResult.matches.length === 0) {
-          await reply(`❌ Mahasiswa dengan nama "*${entry.name}*" tidak ditemukan. Pastikan nama sesuai data kelas.`);
-          return;
-        }
-
-        if (matchResult.status === 'ambiguous' && matchResult.matches.length > 1) {
-          const candList = matchResult.matches.map((c, i) => `${i + 1}. *${c.name}*`).join('\n');
-          await reply(
-            `⚠️ Ditemukan beberapa nama yang mirip dengan "*${entry.name}*":\n${candList}\n\n` +
-            `Silakan ketik nama lebih spesifik, contoh:\n` +
-            `\`!bot kas koreksi ${matchResult.matches[0].name} ${entry.amount}\``
-          );
-          return;
-        }
-
-        const member = matchResult.matches[0];
-        const activePeriod = await kasService.getActiveKasPeriod();
-        const targetMonth = activePeriod.month;
-        const targetYear = activePeriod.year;
-
-        const result = await kasService.correctMemberIuran({
-          member_id: member.id,
-          new_amount: entry.amount,
-          month: targetMonth,
-          year: targetYear,
-          created_by: senderNumber,
-          source: 'bot_wa'
-        });
-
-        if (result.unchanged) {
-          await reply(`ℹ️ Nominal iuran *${member.name}* sudah bernilai *${formatter.formatRupiah(result.newAmount)}*, tidak ada perubahan.`);
-          return;
-        }
-
-        const summary = await kasService.getSaldoSummary();
-        const diffText = result.diff < 0
-          ? `🔴 Berkurang: -${formatter.formatRupiah(Math.abs(result.diff))}`
-          : `🟢 Bertambah: +${formatter.formatRupiah(result.diff)}`;
-
-        const rolloverText = result.credit > 0 ? ` _(+${formatter.formatRupiah(result.credit)} masuk ke bulan berikutnya)_` : '';
-        const statusText = result.isLunas
-          ? `🎉 *Lunas*${rolloverText}`
-          : (result.newAmount > 0
+            : (result.newAmount > 0
               ? `🟡 *Cicilan* (Masuk: ${formatter.formatRupiah(result.newAmount)} / Target ${formatter.formatRupiah(result.target)} — Kurang: *${formatter.formatRupiah(result.remaining)}*)`
               : '❌ *Belum Bayar*'
             );
 
-        await reply(
-          `✅ *KOREKSI IURAN KAS BERHASIL*\n\n` +
-          `👤 Mahasiswa : *${member.name}*\n` +
-          `💵 Nominal Lama : ${formatter.formatRupiah(result.oldAmount)}\n` +
-          `💵 Nominal Baru : *${formatter.formatRupiah(result.newAmount)}*\n` +
-          `⚖️ Penyesuaian  : ${diffText}\n` +
-          `📊 Status Iuran : ${statusText}\n` +
-          `📅 Periode      : Bulan ${result.monthName} (${targetYear})\n` +
-          `💎 Saldo Kas Kini: *${formatter.formatRupiah(summary.saldo)}*`
-        );
-      } else if (action === 'mutasi' || action === 'riwayat') {
-        const txs = await kasService.getRecentTransactions(10);
-        if (txs.length === 0) {
-          await reply('ℹ️ Belum ada riwayat mutasi kas.');
-          return;
-        }
+          await reply(
+            `✅ *KOREKSI IURAN KAS BERHASIL*\n\n` +
+            `👤 Mahasiswa : *${member.name}*\n` +
+            `💵 Nominal Lama : ${formatter.formatRupiah(result.oldAmount)}\n` +
+            `💵 Nominal Baru : *${formatter.formatRupiah(result.newAmount)}*\n` +
+            `⚖️ Penyesuaian  : ${diffText}\n` +
+            `📊 Status Iuran : ${statusText}\n` +
+            `📅 Periode      : Bulan ${result.monthName} (${targetYear})\n` +
+            `💎 Saldo Kas Kini: *${formatter.formatRupiah(summary.saldo)}*`
+          );
+        } else if (action === 'mutasi' || action === 'riwayat') {
+          const txs = await kasService.getRecentTransactions(10);
+          if (txs.length === 0) {
+            await reply('ℹ️ Belum ada riwayat mutasi kas.');
+            return;
+          }
 
-        let mutasiText = `📊 *10 MUTASI KAS TERAKHIR*\n\n`;
-        txs.forEach((t) => {
-          const icon = t.type === 'masuk' ? '🟢 +' : '🔴 -';
-          const memberTag = t.member_name ? ` (${t.member_name})` : '';
-          mutasiText += `${icon} *${formatter.formatRupiah(t.amount)}*\n   📝 ${t.description}${memberTag}\n\n`;
-        });
-        await reply(mutasiText.trim());
-      } else if (action === 'bulan' || action === 'bulanan') {
-        const monthInput = args.slice(3).join(' ');
-        const targetMonth = formatter.parseMonthInput(monthInput);
-        const status = await kasService.getMonthlyStatus(targetMonth, null, monthInput);
-
-        let outText = `📋 *STATUS UANG KAS BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
-        outText += `👥 Total: ${status.totalMembers} | ✅ Lunas: ${status.totalPaid} | 🟡 Cicil: ${status.totalPartial} | ❌ Belum: ${status.totalUnpaid}\n`;
-        outText += `💰 Terkumpul: *${formatter.formatRupiah(status.totalAmountPaid)}*\n\n`;
-
-        outText += `*✅ LUNAS (${status.totalPaid}):*\n`;
-        if (status.paidMembers.length === 0) {
-          outText += `_Belum ada yang melunasi kas di bulan ${status.monthName}._\n`;
-        } else {
-          status.paidMembers.forEach((m, idx) => {
-            outText += `${idx + 1}. *${m.name}* — ${formatter.formatRupiah(m.allocated)}\n`;
+          let mutasiText = `📊 *10 MUTASI KAS TERAKHIR*\n\n`;
+          txs.forEach((t) => {
+            const icon = t.type === 'masuk' ? '🟢 +' : '🔴 -';
+            const memberTag = t.member_name ? ` (${t.member_name})` : '';
+            mutasiText += `${icon} *${formatter.formatRupiah(t.amount)}*\n   📝 ${t.description}${memberTag}\n\n`;
           });
-        }
-
-        if (status.partialMembers.length > 0) {
-          outText += `\n*🟡 MENYICIL / SEBAGIAN (${status.totalPartial}):*\n`;
-          status.partialMembers.forEach((m, idx) => {
-            outText += `${idx + 1}. *${m.name}* — Masuk: ${formatter.formatRupiah(m.allocated)} (Kurang: *${formatter.formatRupiah(m.remaining)}*)\n`;
-          });
-        }
-
-        outText += `\n*❌ BELUM MEMBAYAR (${status.totalUnpaid}):*\n`;
-        if (status.unpaidMembers.length === 0) {
-          outText += `🎉 _Luar biasa! Tidak ada tunggakan di bulan ini._\n`;
-        } else {
-          status.unpaidMembers.forEach((m, idx) => {
-            outText += `${idx + 1}. ${m.name}\n`;
-          });
-        }
-
-        await reply(outText.trim());
-      } else if (action === 'lunas') {
-        const monthInput = args.slice(3).join(' ');
-        const targetMonth = formatter.parseMonthInput(monthInput);
-        const status = await kasService.getMonthlyStatus(targetMonth, null, monthInput);
-
-        let outText = `✅ *DAFTAR LUNAS UANG KAS - BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
-        outText += `👥 Total: ${status.totalPaid} dari ${status.totalMembers} anggota | 💰 Terkumpul: *${formatter.formatRupiah(status.totalAmountPaid)}*\n\n`;
-
-        if (status.paidMembers.length === 0) {
-          outText += `_Belum ada anggota yang melunasi uang kas di bulan ${status.monthName}._`;
-        } else {
-          status.paidMembers.forEach((m, idx) => {
-            outText += `${idx + 1}. *${m.name}* — ${formatter.formatRupiah(m.allocated)}\n`;
-          });
-        }
-
-        await reply(outText.trim());
-      } else if (action === 'cicil' || action === 'nyicil') {
-        const monthInput = args.slice(3).join(' ');
-        const targetMonth = formatter.parseMonthInput(monthInput);
-        const status = await kasService.getMonthlyStatus(targetMonth, null, monthInput);
-
-        let outText = `🟡 *DAFTAR CICILAN UANG KAS - BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
-        outText += `👥 Anggota Menyicil: ${status.totalPartial} orang | Target Kas: *${formatter.formatRupiah(status.target)}*\n\n`;
-
-        if (status.partialMembers.length === 0) {
-          outText += `🎉 _Tidak ada anggota yang berstatus cicilan di bulan ${status.monthName}._`;
-        } else {
-          status.partialMembers.forEach((m, idx) => {
-            outText += `${idx + 1}. *${m.name}*\n   💵 Masuk : ${formatter.formatRupiah(m.allocated)}\n   ⚠️ Kurang: *${formatter.formatRupiah(m.remaining)}*\n\n`;
-          });
-        }
-
-        await reply(outText.trim());
-      } else if (action === 'belum') {
-        const monthInput = args.slice(3).join(' ');
-        const targetMonth = formatter.parseMonthInput(monthInput);
-        const status = await kasService.getMonthlyStatus(targetMonth, null, monthInput);
-
-        let outText = `❌ *DAFTAR BELUM BAYAR UANG KAS - BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
-        outText += `👥 Total Belum: ${status.totalUnpaid} dari ${status.totalMembers} anggota\n\n`;
-
-        if (status.unpaidMembers.length === 0) {
-          outText += `🎉 _Semua anggota telah membayar uang kas bulan ${status.monthName}!_`;
-        } else {
-          status.unpaidMembers.forEach((m, idx) => {
-            outText += `${idx + 1}. ${m.name}\n`;
-          });
-        }
-
-        await reply(outText.trim());
-      } else if (action === 'status' || action === 'iuran') {
-        const inputParam = args.slice(3).join(' ').trim().toLowerCase();
-        
-        // Cek jika user menyertakan keyword bulan (contoh: !bot kas status bulan 1, !bot kas status oktober)
-        if (inputParam.startsWith('bulan') || /^(jan|feb|mar|apr|mei|jun|jul|agu|agt|sep|okt|nov|des)/i.test(inputParam)) {
-          const targetMonth = formatter.parseMonthInput(inputParam);
-          const status = await kasService.getMonthlyStatus(targetMonth, null, inputParam);
+          await reply(mutasiText.trim());
+        } else if (action === 'bulan' || action === 'bulanan') {
+          const monthInput = args.slice(3).join(' ');
+          const targetMonth = formatter.parseMonthInput(monthInput);
+          const status = await kasService.getMonthlyStatus(targetMonth, null, monthInput);
 
           let outText = `📋 *STATUS UANG KAS BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
           outText += `👥 Total: ${status.totalMembers} | ✅ Lunas: ${status.totalPaid} | 🟡 Cicil: ${status.totalPartial} | ❌ Belum: ${status.totalUnpaid}\n`;
@@ -2425,7 +2336,7 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
 
           outText += `\n*❌ BELUM MEMBAYAR (${status.totalUnpaid}):*\n`;
           if (status.unpaidMembers.length === 0) {
-            outText += `🎉 _Luar biasa! Seluruh anggota telah lunas di bulan ini._\n`;
+            outText += `🎉 _Luar biasa! Tidak ada tunggakan di bulan ini._\n`;
           } else {
             status.unpaidMembers.forEach((m, idx) => {
               outText += `${idx + 1}. ${m.name}\n`;
@@ -2433,219 +2344,308 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
           }
 
           await reply(outText.trim());
-          return;
-        }
+        } else if (action === 'lunas') {
+          const monthInput = args.slice(3).join(' ');
+          const targetMonth = formatter.parseMonthInput(monthInput);
+          const status = await kasService.getMonthlyStatus(targetMonth, null, monthInput);
 
-        const activePeriod = await kasService.getActiveKasPeriod();
-        const targetMonth = args[3] ? formatter.parseMonthInput(args[3]) : activePeriod.month;
-        const targetYear = activePeriod.year;
-        const status = await kasService.getMonthlyStatus(targetMonth, targetYear);
+          let outText = `✅ *DAFTAR LUNAS UANG KAS - BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
+          outText += `👥 Total: ${status.totalPaid} dari ${status.totalMembers} anggota | 💰 Terkumpul: *${formatter.formatRupiah(status.totalAmountPaid)}*\n\n`;
 
-        let statusText = `📋 *STATUS UANG KAS BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
-        statusText += `👥 Total: ${status.totalMembers} | ✅ Lunas: ${status.totalPaid} | 🟡 Cicil: ${status.totalPartial} | ❌ Belum: ${status.totalUnpaid}\n`;
-        statusText += `💰 Terkumpul: *${formatter.formatRupiah(status.totalAmountPaid)}*\n\n`;
-
-        statusText += `*✅ LUNAS (${status.totalPaid}):*\n`;
-        if (status.paidMembers.length === 0) {
-          statusText += `_Belum ada yang melunasi kas di bulan ini._\n`;
-        } else {
-          status.paidMembers.forEach((m, idx) => {
-            const surplusInfo = m.credit > 0 ? ` _(+${formatter.formatRupiah(m.credit)} ke bulan depan)_` : '';
-            statusText += `${idx + 1}. *${m.name}* — ${formatter.formatRupiah(m.allocated)}${surplusInfo}\n`;
-          });
-        }
-
-        if (status.partialMembers.length > 0) {
-          statusText += `\n*🟡 MENYICIL / SEBAGIAN (${status.totalPartial}):*\n`;
-          status.partialMembers.forEach((m, idx) => {
-            statusText += `${idx + 1}. *${m.name}* — Masuk: ${formatter.formatRupiah(m.allocated)} (Kurang: *${formatter.formatRupiah(m.remaining)}*)\n`;
-          });
-        }
-
-        statusText += `\n*❌ BELUM BAYAR (${status.totalUnpaid}):*\n`;
-        if (status.unpaidMembers.length === 0) {
-          statusText += `🎉 _Semua anggota telah lunas!_\n`;
-        } else {
-          status.unpaidMembers.forEach((m, idx) => {
-            statusText += `${idx + 1}. ${m.name}\n`;
-          });
-        }
-
-        await reply(statusText.trim());
-      } else {
-        await reply('❌ Perintah kas tidak dikenali. Pilihan:\n`!bot kas saldo`\n`!bot kas status [bulan]`\n`!bot kas bulan [1-12/nama bulan]`\n`!bot kas lunas [bulan]`\n`!bot kas cicil [bulan]`\n`!bot kas belum [bulan]`\n`!bot kas masuk <nominal> [nama]`\n`!bot kas koreksi <nama> <nominal>`\n`!bot kas keluar <nominal> <ket>`\n`!bot kas mutasi`');
-      }
-      break;
-    }
-
-    case 'jadwal': {
-      const action = (args[2] || '').toLowerCase();
-
-      if (!action || action === 'list') {
-        const todayDay = formatter.getIndonesianDayName();
-        const todaySchedules = await jadwalService.getTodaySchedules(todayDay);
-        const allSchedules = await jadwalService.getAllSchedules(true);
-
-        let outText = `📚 *JADWAL KULIAH HARI INI (${todayDay.toUpperCase()})*\n\n`;
-        if (todaySchedules.length === 0) {
-          outText += `🎉 _Tidak ada perkuliahan hari ini!_\n\n`;
-        } else {
-          todaySchedules.forEach((s) => {
-            outText += formatScheduleCard(s, true) + '\n\n';
-          });
-        }
-
-        outText += `🗓️ *SELURUH JADWAL PERKULIAHAN*\n\n`;
-        if (allSchedules.length === 0) {
-          outText += `_Belum ada jadwal yang terdaftar._`;
-        } else {
-          const dayOrder = ['senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu', 'minggu'];
-          const grouped = {};
-          for (const s of allSchedules) {
-            const d = s.day_of_week.toLowerCase();
-            if (!grouped[d]) grouped[d] = [];
-            grouped[d].push(s);
+          if (status.paidMembers.length === 0) {
+            outText += `_Belum ada anggota yang melunasi uang kas di bulan ${status.monthName}._`;
+          } else {
+            status.paidMembers.forEach((m, idx) => {
+              outText += `${idx + 1}. *${m.name}* — ${formatter.formatRupiah(m.allocated)}\n`;
+            });
           }
 
-          for (const d of dayOrder) {
-            if (grouped[d] && grouped[d].length > 0) {
-              outText += `*${d.toUpperCase()}*\n\n`;
-              for (const s of grouped[d]) {
-                outText += formatScheduleCard(s, false) + '\n\n';
+          await reply(outText.trim());
+        } else if (action === 'cicil' || action === 'nyicil') {
+          const monthInput = args.slice(3).join(' ');
+          const targetMonth = formatter.parseMonthInput(monthInput);
+          const status = await kasService.getMonthlyStatus(targetMonth, null, monthInput);
+
+          let outText = `🟡 *DAFTAR CICILAN UANG KAS - BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
+          outText += `👥 Anggota Menyicil: ${status.totalPartial} orang | Target Kas: *${formatter.formatRupiah(status.target)}*\n\n`;
+
+          if (status.partialMembers.length === 0) {
+            outText += `🎉 _Tidak ada anggota yang berstatus cicilan di bulan ${status.monthName}._`;
+          } else {
+            status.partialMembers.forEach((m, idx) => {
+              outText += `${idx + 1}. *${m.name}*\n   💵 Masuk : ${formatter.formatRupiah(m.allocated)}\n   ⚠️ Kurang: *${formatter.formatRupiah(m.remaining)}*\n\n`;
+            });
+          }
+
+          await reply(outText.trim());
+        } else if (action === 'belum') {
+          const monthInput = args.slice(3).join(' ');
+          const targetMonth = formatter.parseMonthInput(monthInput);
+          const status = await kasService.getMonthlyStatus(targetMonth, null, monthInput);
+
+          let outText = `❌ *DAFTAR BELUM BAYAR UANG KAS - BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
+          outText += `👥 Total Belum: ${status.totalUnpaid} dari ${status.totalMembers} anggota\n\n`;
+
+          if (status.unpaidMembers.length === 0) {
+            outText += `🎉 _Semua anggota telah membayar uang kas bulan ${status.monthName}!_`;
+          } else {
+            status.unpaidMembers.forEach((m, idx) => {
+              outText += `${idx + 1}. ${m.name}\n`;
+            });
+          }
+
+          await reply(outText.trim());
+        } else if (action === 'status' || action === 'iuran') {
+          const inputParam = args.slice(3).join(' ').trim().toLowerCase();
+
+          // Cek jika user menyertakan keyword bulan (contoh: !bot kas status bulan 1, !bot kas status oktober)
+          if (inputParam.startsWith('bulan') || /^(jan|feb|mar|apr|mei|jun|jul|agu|agt|sep|okt|nov|des)/i.test(inputParam)) {
+            const targetMonth = formatter.parseMonthInput(inputParam);
+            const status = await kasService.getMonthlyStatus(targetMonth, null, inputParam);
+
+            let outText = `📋 *STATUS UANG KAS BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
+            outText += `👥 Total: ${status.totalMembers} | ✅ Lunas: ${status.totalPaid} | 🟡 Cicil: ${status.totalPartial} | ❌ Belum: ${status.totalUnpaid}\n`;
+            outText += `💰 Terkumpul: *${formatter.formatRupiah(status.totalAmountPaid)}*\n\n`;
+
+            outText += `*✅ LUNAS (${status.totalPaid}):*\n`;
+            if (status.paidMembers.length === 0) {
+              outText += `_Belum ada yang melunasi kas di bulan ${status.monthName}._\n`;
+            } else {
+              status.paidMembers.forEach((m, idx) => {
+                outText += `${idx + 1}. *${m.name}* — ${formatter.formatRupiah(m.allocated)}\n`;
+              });
+            }
+
+            if (status.partialMembers.length > 0) {
+              outText += `\n*🟡 MENYICIL / SEBAGIAN (${status.totalPartial}):*\n`;
+              status.partialMembers.forEach((m, idx) => {
+                outText += `${idx + 1}. *${m.name}* — Masuk: ${formatter.formatRupiah(m.allocated)} (Kurang: *${formatter.formatRupiah(m.remaining)}*)\n`;
+              });
+            }
+
+            outText += `\n*❌ BELUM MEMBAYAR (${status.totalUnpaid}):*\n`;
+            if (status.unpaidMembers.length === 0) {
+              outText += `🎉 _Luar biasa! Seluruh anggota telah lunas di bulan ini._\n`;
+            } else {
+              status.unpaidMembers.forEach((m, idx) => {
+                outText += `${idx + 1}. ${m.name}\n`;
+              });
+            }
+
+            await reply(outText.trim());
+            return;
+          }
+
+          const activePeriod = await kasService.getActiveKasPeriod();
+          const targetMonth = args[3] ? formatter.parseMonthInput(args[3]) : activePeriod.month;
+          const targetYear = activePeriod.year;
+          const status = await kasService.getMonthlyStatus(targetMonth, targetYear);
+
+          let statusText = `📋 *STATUS UANG KAS BULAN ${status.monthLabel || status.monthName.toUpperCase()} (${status.year})*\n`;
+          statusText += `👥 Total: ${status.totalMembers} | ✅ Lunas: ${status.totalPaid} | 🟡 Cicil: ${status.totalPartial} | ❌ Belum: ${status.totalUnpaid}\n`;
+          statusText += `💰 Terkumpul: *${formatter.formatRupiah(status.totalAmountPaid)}*\n\n`;
+
+          statusText += `*✅ LUNAS (${status.totalPaid}):*\n`;
+          if (status.paidMembers.length === 0) {
+            statusText += `_Belum ada yang melunasi kas di bulan ini._\n`;
+          } else {
+            status.paidMembers.forEach((m, idx) => {
+              const surplusInfo = m.credit > 0 ? ` _(+${formatter.formatRupiah(m.credit)} ke bulan depan)_` : '';
+              statusText += `${idx + 1}. *${m.name}* — ${formatter.formatRupiah(m.allocated)}${surplusInfo}\n`;
+            });
+          }
+
+          if (status.partialMembers.length > 0) {
+            statusText += `\n*🟡 MENYICIL / SEBAGIAN (${status.totalPartial}):*\n`;
+            status.partialMembers.forEach((m, idx) => {
+              statusText += `${idx + 1}. *${m.name}* — Masuk: ${formatter.formatRupiah(m.allocated)} (Kurang: *${formatter.formatRupiah(m.remaining)}*)\n`;
+            });
+          }
+
+          statusText += `\n*❌ BELUM BAYAR (${status.totalUnpaid}):*\n`;
+          if (status.unpaidMembers.length === 0) {
+            statusText += `🎉 _Semua anggota telah lunas!_\n`;
+          } else {
+            status.unpaidMembers.forEach((m, idx) => {
+              statusText += `${idx + 1}. ${m.name}\n`;
+            });
+          }
+
+          await reply(statusText.trim());
+        } else {
+          await reply('❌ Perintah kas tidak dikenali. Pilihan:\n`!bot kas saldo`\n`!bot kas status [bulan]`\n`!bot kas bulan [1-12/nama bulan]`\n`!bot kas lunas [bulan]`\n`!bot kas cicil [bulan]`\n`!bot kas belum [bulan]`\n`!bot kas masuk <nominal> [nama]`\n`!bot kas koreksi <nama> <nominal>`\n`!bot kas keluar <nominal> <ket>`\n`!bot kas mutasi`');
+        }
+        break;
+      }
+
+      case 'jadwal': {
+        const action = (args[2] || '').toLowerCase();
+
+        if (!action || action === 'list') {
+          const todayDay = formatter.getIndonesianDayName();
+          const todaySchedules = await jadwalService.getTodaySchedules(todayDay);
+          const allSchedules = await jadwalService.getAllSchedules(true);
+
+          let outText = `📚 *JADWAL KULIAH HARI INI (${todayDay.toUpperCase()})*\n\n`;
+          if (todaySchedules.length === 0) {
+            outText += `🎉 _Tidak ada perkuliahan hari ini!_\n\n`;
+          } else {
+            todaySchedules.forEach((s) => {
+              outText += formatScheduleCard(s, true) + '\n\n';
+            });
+          }
+
+          outText += `🗓️ *SELURUH JADWAL PERKULIAHAN*\n\n`;
+          if (allSchedules.length === 0) {
+            outText += `_Belum ada jadwal yang terdaftar._`;
+          } else {
+            const dayOrder = ['senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu', 'minggu'];
+            const grouped = {};
+            for (const s of allSchedules) {
+              const d = s.day_of_week.toLowerCase();
+              if (!grouped[d]) grouped[d] = [];
+              grouped[d].push(s);
+            }
+
+            for (const d of dayOrder) {
+              if (grouped[d] && grouped[d].length > 0) {
+                outText += `*${d.toUpperCase()}*\n\n`;
+                for (const s of grouped[d]) {
+                  outText += formatScheduleCard(s, false) + '\n\n';
+                }
               }
             }
           }
-        }
 
-        await reply(outText.trim());
-      } else if (action === 'tugas') {
-        await handleTugasCommand(rawText, ['!bot', 'tugas', ...args.slice(3)], reply);
-      } else if (['batal', 'online', 'pindah', 'normal', 'reset', 'cancel', 'kosong', 'daring', 'zoom', 'ganti', 'reschedule'].includes(action)) {
-        await handleKuliahCommand(rawText, ['!bot', 'kuliah', ...args.slice(2)], messageInfo, reply, isAdmin, sock);
-      } else if (action === 'tambah') {
-        const parsed = parseScheduleLines(rawText);
+          await reply(outText.trim());
+        } else if (action === 'tugas') {
+          await handleTugasCommand(rawText, ['!bot', 'tugas', ...args.slice(3)], reply);
+        } else if (['batal', 'online', 'pindah', 'normal', 'reset', 'cancel', 'kosong', 'daring', 'zoom', 'ganti', 'reschedule'].includes(action)) {
+          await handleKuliahCommand(rawText, ['!bot', 'kuliah', ...args.slice(2)], messageInfo, reply, isAdmin, sock);
+        } else if (action === 'tambah') {
+          const parsed = parseScheduleLines(rawText);
 
-        if (parsed.length === 0) {
-          await reply(
-            `❌ Format tidak terbaca!\n\n` +
-            `*Contoh Format Bebas / Rapi:*\n` +
-            `!bot jadwal tambah\n` +
-            `*SENIN*\n` +
-            `- Kalkulus\n` +
-            `🕧 07.00 s.d 09.30\n` +
-            `📍 R5406 (Gedung Miracle)\n` +
-            `💼 Tatap muka\n` +
-            `👩‍🏫 Kania Evita Dewi, S.Pd., M.Si\n\n` +
-            `*Atau Format Ringkas (Pipa):*\n` +
-            `\`!bot jadwal tambah senin|07:00-09:30|Kalkulus|Kania Evita Dewi|R5406\``
-          );
-          return;
-        }
-
-        if (parsed.length === 1) {
-          const s = parsed[0];
-          await jadwalService.addSchedule(s);
-          await reply(
-            `✅ *JADWAL BERHASIL DITAMBAHKAN!*\n\n` +
-            `*${s.day_of_week.toUpperCase()}*\n` +
-            `• 📖 *${s.course_name}*\n` +
-            `  🕧 ${formatter.formatTime(s.start_time)} s.d ${formatter.formatTime(s.end_time)} WIB\n` +
-            (s.note ? `  📍 ${s.note}\n` : '') +
-            `  👩‍🏫 ${s.lecturer}`
-          );
-        } else {
-          const inserted = await jadwalService.addBulkSchedules(parsed);
-          let replyMsg = `✅ *BERHASIL MENAMBAHKAN ${inserted.length} JADWAL KULIAH!*\n\n`;
-          const dayOrder = ['senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu', 'minggu'];
-          const grouped = {};
-          for (const s of inserted) {
-            const d = s.day_of_week.toLowerCase();
-            if (!grouped[d]) grouped[d] = [];
-            grouped[d].push(s);
+          if (parsed.length === 0) {
+            await reply(
+              `❌ Format tidak terbaca!\n\n` +
+              `*Contoh Format Bebas / Rapi:*\n` +
+              `!bot jadwal tambah\n` +
+              `*SENIN*\n` +
+              `- Kalkulus\n` +
+              `🕧 07.00 s.d 09.30\n` +
+              `📍 R5406 (Gedung Miracle)\n` +
+              `💼 Tatap muka\n` +
+              `👩‍🏫 Kania Evita Dewi, S.Pd., M.Si\n\n` +
+              `*Atau Format Ringkas (Pipa):*\n` +
+              `\`!bot jadwal tambah senin|07:00-09:30|Kalkulus|Kania Evita Dewi|R5406\``
+            );
+            return;
           }
 
-          for (const d of dayOrder) {
-            if (grouped[d] && grouped[d].length > 0) {
-              replyMsg += `*${d.toUpperCase()}*\n`;
-              for (const s of grouped[d]) {
-                replyMsg += `• *${s.course_name}* (${formatter.formatTime(s.start_time)} s.d ${formatter.formatTime(s.end_time)} WIB)\n`;
-                if (s.note) replyMsg += `  📍 ${s.note}\n`;
-              }
-              replyMsg += `\n`;
+          if (parsed.length === 1) {
+            const s = parsed[0];
+            await jadwalService.addSchedule(s);
+            await reply(
+              `✅ *JADWAL BERHASIL DITAMBAHKAN!*\n\n` +
+              `*${s.day_of_week.toUpperCase()}*\n` +
+              `• 📖 *${s.course_name}*\n` +
+              `  🕧 ${formatter.formatTime(s.start_time)} s.d ${formatter.formatTime(s.end_time)} WIB\n` +
+              (s.note ? `  📍 ${s.note}\n` : '') +
+              `  👩‍🏫 ${s.lecturer}`
+            );
+          } else {
+            const inserted = await jadwalService.addBulkSchedules(parsed);
+            let replyMsg = `✅ *BERHASIL MENAMBAHKAN ${inserted.length} JADWAL KULIAH!*\n\n`;
+            const dayOrder = ['senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu', 'minggu'];
+            const grouped = {};
+            for (const s of inserted) {
+              const d = s.day_of_week.toLowerCase();
+              if (!grouped[d]) grouped[d] = [];
+              grouped[d].push(s);
             }
+
+            for (const d of dayOrder) {
+              if (grouped[d] && grouped[d].length > 0) {
+                replyMsg += `*${d.toUpperCase()}*\n`;
+                for (const s of grouped[d]) {
+                  replyMsg += `• *${s.course_name}* (${formatter.formatTime(s.start_time)} s.d ${formatter.formatTime(s.end_time)} WIB)\n`;
+                  if (s.note) replyMsg += `  📍 ${s.note}\n`;
+                }
+                replyMsg += `\n`;
+              }
+            }
+            replyMsg += `Ketik \`!bot jadwal\` untuk melihat jadwal lengkap.`;
+            await reply(replyMsg.trim());
           }
-          replyMsg += `Ketik \`!bot jadwal\` untuk melihat jadwal lengkap.`;
-          await reply(replyMsg.trim());
+        } else if (action === 'hapus') {
+          const queryStr = args.slice(3).join(' ').trim();
+          if (!queryStr) {
+            await reply('❌ Masukkan nama mata kuliah yang ingin dihapus.\nContoh: `!bot jadwal hapus kalkulus`');
+            return;
+          }
+          const s = await jadwalService.findScheduleByQuery(queryStr);
+          if (!s) {
+            await reply(`❌ Jadwal untuk "${queryStr}" tidak ditemukan.\nKetik \`!bot jadwal\` untuk melihat daftar jadwal.`);
+            return;
+          }
+          await jadwalService.deleteSchedule(s.id);
+          await reply(`✅ Jadwal perkuliahan *${s.course_name}* (${s.day_of_week.toUpperCase()}) berhasil dihapus.`);
+        } else {
+          await reply(
+            '❌ Perintah jadwal tidak dikenali.\n\nPilihan:\n' +
+            '• `!bot jadwal`\n' +
+            '• `!bot jadwal tambah <format>`\n' +
+            '• `!bot jadwal hapus <nama matkul>`\n' +
+            '• `!bot kuliah batal/online/pindah/normal`\n' +
+            '• `!bot tugas <matkul> <catatan>`'
+          );
         }
-      } else if (action === 'hapus') {
-        const queryStr = args.slice(3).join(' ').trim();
-        if (!queryStr) {
-          await reply('❌ Masukkan nama mata kuliah yang ingin dihapus.\nContoh: `!bot jadwal hapus kalkulus`');
-          return;
-        }
-        const s = await jadwalService.findScheduleByQuery(queryStr);
-        if (!s) {
-          await reply(`❌ Jadwal untuk "${queryStr}" tidak ditemukan.\nKetik \`!bot jadwal\` untuk melihat daftar jadwal.`);
-          return;
-        }
-        await jadwalService.deleteSchedule(s.id);
-        await reply(`✅ Jadwal perkuliahan *${s.course_name}* (${s.day_of_week.toUpperCase()}) berhasil dihapus.`);
-      } else {
-        await reply(
-          '❌ Perintah jadwal tidak dikenali.\n\nPilihan:\n' +
-          '• `!bot jadwal`\n' +
-          '• `!bot jadwal tambah <format>`\n' +
-          '• `!bot jadwal hapus <nama matkul>`\n' +
-          '• `!bot kuliah batal/online/pindah/normal`\n' +
-          '• `!bot tugas <matkul> <catatan>`'
-        );
+        break;
       }
-      break;
-    }
 
-    case 'kuliah': {
-      await handleKuliahCommand(rawText, args, messageInfo, reply, isAdmin, sock);
-      break;
-    }
+      case 'kuliah': {
+        await handleKuliahCommand(rawText, args, messageInfo, reply, isAdmin, sock);
+        break;
+      }
 
-    case 'tugas': {
-      await handleTugasCommand(rawText, args, reply);
-      break;
-    }
+      case 'tugas': {
+        await handleTugasCommand(rawText, args, reply);
+        break;
+      }
 
-    case 'spin':
-    case 'acak': {
-      await handleSpinCommand(rawText, args, messageInfo, reply);
-      break;
-    }
+      case 'spin':
+      case 'acak': {
+        await handleSpinCommand(rawText, args, messageInfo, reply);
+        break;
+      }
 
-    case 'minggu-tenang':
-    case 'sweat-week': {
-      await handleMingguTenangCommand(rawText, args, messageInfo, reply, isAdmin, sock);
-      break;
-    }
+      case 'minggu-tenang':
+      case 'sweat-week': {
+        await handleMingguTenangCommand(rawText, args, messageInfo, reply, isAdmin, sock);
+        break;
+      }
 
-    case 'ujian':
-    case 'uts':
-    case 'uas': {
-      await handleUjianCommand(rawText, args, messageInfo, reply, isAdmin, sock);
-      break;
-    }
+      case 'ujian':
+      case 'uts':
+      case 'uas': {
+        await handleUjianCommand(rawText, args, messageInfo, reply, isAdmin, sock);
+        break;
+      }
 
-    case 'pan': {
-      await handlePanCommand(rawText, messageInfo, reply, isAdmin);
-      break;
-    }
+      case 'pan': {
+        await handlePanCommand(rawText, messageInfo, reply, isAdmin);
+        break;
+      }
 
-    default: {
-      await reply(`❓ Perintah \`!bot ${subCmd}\` tidak dikenali. Ketik \`!bot menu\` untuk melihat daftar perintah.`);
-      break;
+      default: {
+        await reply(`❓ Perintah \`!bot ${subCmd}\` tidak dikenali. Ketik \`!bot menu\` untuk melihat daftar perintah.`);
+        break;
+      }
     }
+  } catch (err) {
+    console.error('[COMMAND ERROR]', err);
+    await reply(`❌ Terjadi kesalahan saat memproses perintah:\n_${err.message}_`);
   }
-} catch (err) {
-  console.error('[COMMAND ERROR]', err);
-  await reply(`❌ Terjadi kesalahan saat memproses perintah:\n_${err.message}_`);
-}
 }
 
 export function formatLmsCourseBySection(courseName, items = []) {
@@ -2851,7 +2851,7 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
           if (oldestKey) recentLmsListReplies.delete(oldestKey);
         }
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   if (exams.length > 0 || schedules.length > 0) {
@@ -2989,7 +2989,7 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
   let imageAttachment = null;
   try {
     imageAttachment = await downloadImageFromMessage(messageInfo.rawMsg);
-  } catch (_) {}
+  } catch (_) { }
 
   let docMeta = recentLmsDocs.get(stanzaId) || null;
 
@@ -3026,7 +3026,7 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
             mimetype: dl.mimetype
           });
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     docMeta = {
@@ -3054,7 +3054,7 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
         };
         recordSentLmsDoc(stanzaId, docMeta);
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   if (!docMeta) return false;
@@ -3069,10 +3069,10 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
       if (combinedText) {
         ext = { kind: 'text', text: combinedText, attachment: null };
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
-  const systemPrompt = await aiService.buildClassSystemContext({
+  const baseSystemPrompt = await aiService.buildClassSystemContext({
     kasService,
     jadwalService,
     formatter,
@@ -3082,16 +3082,18 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
     lmsMaterialsLimit: 30
   });
 
-  let userPrompt = rawText.trim();
-  if (imageAttachment) {
-    userPrompt = ext.text
-      ? `[SELURUH MATERI KULIAH: ${docMeta.courseName || docMeta.title}]\n${ext.text}\n\n[PERMINTAAN / SOAL DARI FOTO]:\n${rawText.trim()}\nKerjakan dan jelaskan langkahnya secara lengkap sesuai materi di atas.`
-      : `[MATERI: ${docMeta.courseName || docMeta.title}]\n[PERMINTAAN / SOAL DARI FOTO]:\n${rawText.trim()}`;
-  } else if (ext.text) {
-    userPrompt = `[MATERI KULIAH: ${docMeta.title} (${docMeta.courseName || 'LMS'})]\n${ext.text}\n\n[PERTANYAAN MAHASISWA]:\n${rawText.trim()}`;
+  const prevHistory = Array.isArray(docMeta.history) ? docMeta.history.slice(-16) : [];
+  let systemPrompt = baseSystemPrompt;
+  if (ext.text) {
+    systemPrompt += `\n\nREFERENSI ISI MATERI KULIAH YANG SEDANG DIBAHAS (${docMeta.title} - ${docMeta.courseName || 'LMS'}):\n${ext.text}`;
   } else if (ext.kind === 'unsupported') {
-    userPrompt = `[MATERI: ${docMeta.title} (${docMeta.fileName || ''}) - format file belum bisa diekstrak langsung, jelaskan berdasarkan topik judul & pertanyaan mahasiswa]\n\nPertanyaan: ${rawText.trim()}`;
+    systemPrompt += `\n\nREFERENSI MATERI: ${docMeta.title} (${docMeta.fileName || ''}) - format biner belum bisa diekstrak langsung, jelaskan berdasarkan topik judul & diskusi sebelumnya.`;
   }
+
+  const cleanQuestion = rawText.trim();
+  const userPrompt = imageAttachment
+    ? `[PERMINTAAN / SOAL DARI FOTO]:\n${cleanQuestion}\nKerjakan dan jelaskan langkahnya secara lengkap sesuai referensi materi kuliah.`
+    : cleanQuestion;
 
   const answer = await aiService.chatWithProvider({
     provider: aiConfig.provider,
@@ -3099,12 +3101,27 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
     apiKey,
     customUrl: aiConfig.customUrl,
     systemPrompt,
-    history: [],
+    history: prevHistory,
     userMessage: userPrompt,
-    attachment: imageAttachment || ext.attachment || null
+    attachment: imageAttachment || (prevHistory.length === 0 ? ext.attachment : null) || null
   });
 
-  await reply(answer);
+  const sentReply = await reply(answer);
+
+  // Simpan balasan AI ke recentLmsDocs agar mahasiswa bisa terus multi-reply panjang ke bawah
+  if (sentReply?.key?.id) {
+    const nextHistory = [
+      ...prevHistory,
+      { role: 'user', content: cleanQuestion },
+      { role: 'assistant', content: answer }
+    ].slice(-16);
+
+    recordSentLmsDoc(sentReply.key.id, {
+      ...docMeta,
+      extracted: ext,
+      history: nextHistory
+    });
+  }
   return true;
 }
 
