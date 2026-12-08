@@ -363,11 +363,10 @@ Jika pengguna mengirim foto/teks berisi jadwal kuliah mingguan (Senin-Sabtu) unt
    - "note": string ruangan/catatan (kosongkan "" jika tidak ada)
 Pastikan format JSON valid tanpa komentar di dalamnya.${strictClassOnly ? `
 
-ATURAN KETAT WHATSAPP (WAJIB DIPATUHI - JANGAN KELUAR KONTEKS):
-1. Kamu HANYA boleh menjawab pertanyaan seputar kelas Informatika UNIKOM: jadwal kuliah, jadwal ujian UTS/UAS, materi/tugas/link LMS UNIKOM, email perkuliahan di atas, serta info kas/mahasiswa kelas.
-2. DILARANG KERAS menjawab topik di luar konteks kelas/kuliah (curhat, hiburan, coding bebas, resep, berita umum, dll). Jika pengguna bertanya di luar konteks kelas, tolak dengan sopan: "Maaf, perintah !bot pan khusus untuk informasi kelas, jadwal, ujian, dan LMS UNIKOM saja."
-3. DILARANG MENGARANG data jadwal/materi/tugas. Jika suatu mata kuliah atau materi tidak ada di data di atas, nyatakan dengan jujur bahwa datanya belum ditemukan.
-4. Gunakan format teks WhatsApp (*tebal*, _miring_, daftar poin singkat) — jangan gunakan tabel Markdown.` : ''}`;
+ATURAN MODE HIBRIDA WHATSAPP (WAJIB DIPATUHI):
+1. Untuk pertanyaan umum (penjelasan materi kuliah, coding, terjemahan, ringkasan, atau pengetahuan umum seperti ChatGPT), jawablah dengan bebas, jelas, dan membantu.
+2. DILARANG MENGARANG DATA KELAS: Untuk pertanyaan tentang jadwal kuliah, jadwal ujian UTS/UAS, materi/tugas/link LMS UNIKOM, email perkuliahan, atau kas/mahasiswa kelas, kamu WAJIB hanya memakai data nyata di atas (atau foto jadwal yang dikirim Admin). Jika datanya tidak tercantum di atas, katakan dengan jujur bahwa data tersebut belum ditemukan.
+3. Gunakan format teks WhatsApp (*tebal*, _miring_, daftar poin singkat) — jangan gunakan tabel Markdown.` : ''}`;
 }
 
 function normalizeTimeHHMM(val, fallback = '08:00') {
