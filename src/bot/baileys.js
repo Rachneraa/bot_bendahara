@@ -17,6 +17,7 @@ import {
   handleInteractiveChoice,
   isTrackedLmsList,
   isTrackedLmsDoc,
+  isAiThreadDoc,
   isSubstantiveMaterialQuestion,
   handleLmsNumberReply,
   handleMaterialQuestionReply
@@ -422,14 +423,35 @@ export async function initBaileys() {
             continue;
           }
 
-          // Jika user me-reply file PPTX/PDF atau daftar materi bot dengan pertanyaan (tanpa perlu !bot pan)
+          // Jika user me-reply file PPTX/PDF, daftar materi, atau jawaban AI bot dengan pertanyaan/lanjutan (tanpa perlu !bot pan)
           if (quotedStanzaId && !trimmed.startsWith('!bot') && !trimmed.startsWith('!tampil')) {
-            const quotedDoc = replyContext?.quotedMessage?.documentMessage || replyContext?.quotedMessage?.documentWithCaptionMessage?.message?.documentMessage;
-            const botNum = cleanPhoneNumber(sock?.user?.id || botState.botNumber || '');
-            const quotedSender = cleanPhoneNumber(replyContext?.participant || '');
-            const isBotDoc = Boolean(quotedDoc && (!botNum || !quotedSender || quotedSender === botNum));
+            const quotedMsg = replyContext?.quotedMessage;
+            const quotedDoc = quotedMsg?.documentMessage || quotedMsg?.documentWithCaptionMessage?.message?.documentMessage;
+            const quotedText = quotedMsg?.conversation || quotedMsg?.extendedTextMessage?.text || '';
 
-            if (isSubstantiveMaterialQuestion(rawText) && (isTrackedLmsList(quotedStanzaId) || isTrackedLmsDoc(quotedStanzaId) || isBotDoc)) {
+            const botNum = cleanPhoneNumber(sock?.user?.id || botState.botNumber || '');
+            const botLid = cleanPhoneNumber(sock?.user?.lid || '');
+            const quotedSender = cleanPhoneNumber(replyContext?.participant || '');
+            const isFromBot = Boolean(!quotedSender || (botNum && quotedSender === botNum) || (botLid && quotedSender === botLid));
+
+            const isBotDoc = Boolean(quotedDoc && isFromBot);
+            const looksLikePriorAiAnswer = Boolean(
+              isFromBot &&
+              !quotedDoc &&
+              quotedText.length > 80 &&
+              !/^(⚠️|❌|🔒|⏳|💎|📦|📚 \*LMS UNIKOM)/.test(quotedText.trim()) &&
+              !quotedText.includes('!bot kas') &&
+              !quotedText.includes('!bot menu')
+            );
+
+            const isFollowUpThread = isAiThreadDoc(quotedStanzaId) || looksLikePriorAiAnswer;
+            if (
+              isSubstantiveMaterialQuestion(rawText, isFollowUpThread) &&
+              (isTrackedLmsList(quotedStanzaId) || isTrackedLmsDoc(quotedStanzaId) || isBotDoc || looksLikePriorAiAnswer)
+            ) {
+              if (looksLikePriorAiAnswer && !isTrackedLmsDoc(quotedStanzaId)) {
+                messageInfo.quotedBotText = quotedText;
+              }
               await handleMaterialQuestionReply(sock, messageInfo, quotedStanzaId);
               continue;
             }

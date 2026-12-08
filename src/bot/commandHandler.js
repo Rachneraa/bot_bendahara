@@ -37,14 +37,33 @@ export function isTrackedLmsDoc(stanzaId) {
   return true;
 }
 
-export function isSubstantiveMaterialQuestion(text = '') {
+export function isAiThreadDoc(stanzaId) {
+  if (!isTrackedLmsDoc(stanzaId)) return false;
+  return Boolean(recentLmsDocs.get(stanzaId)?.isAiThread);
+}
+
+export function isSubstantiveMaterialQuestion(text = '', isFollowUpThread = false) {
   const clean = String(text || '').trim().toLowerCase();
-  if (!clean || clean.length < 4) return false;
-  if (/^(makasih|terima\s*kasih|thanks?|thx|ok|oke|okay|siap|mantap|sip|baik|noted|done|yay+|haha+|wkwk+)[\s!.?]*$/i.test(clean)) {
+  if (!clean) return false;
+
+  // Abaikan ucapan terima kasih / penutup di semua kondisi
+  if (/^(makasih(\s+banyak)?|terima\s*kasih(\s+banyak)?|thanks?(\s+a\s+lot)?|thx|tq|hatur\s*nuhun|syukron|mantap\s+makasih)[\s!.?]*$/i.test(clean)) {
+    return false;
+  }
+
+  // Jika sedang membalas jawaban penjelasan AI (multi-reply thread), terima balasan singkat seperti "boleh", "mau", "iya", "ya", "gas", "coba"
+  if (isFollowUpThread) {
+    if (/^(wkwk+|haha+|hehe+|hihi+|👍+|🙏+|😂+)[\s!.]*$/i.test(clean)) return false;
+    return clean.length >= 2;
+  }
+
+  // Jika membalas file dokumen mentah (.pptx/.pdf) atau daftar LMS untuk pertama kali, abaikan basa-basi 1 kata seperti "ok/sip/mantap"
+  if (clean.length < 3) return false;
+  if (/^(ok|oke|okay|siap|mantap|sip|baik|noted|done|yay+|haha+|wkwk+)[\s!.?]*$/i.test(clean)) {
     return false;
   }
   if (clean.includes('?')) return true;
-  if (/\b(jelas(?:in|kan)|maksud(?:nya)?|rangkum(?:in|kan)?|ringkas(?:in|kan)?|apa(?:kah)?|kenapa|mengapa|bagaimana|gimana|contoh(?:nya)?|arti(?:nya)?|simpul(?:in|kan)|beda(?:nya)?|tolong|bantu|paham|bingung|poin|intinya|kerjain|kerjakan|jawab|hitung|analisis|selesaikan|buatkan|cek|lanjut(?:in|kan)?|terus|ulang(?:i)?|detail(?:nya)?|slide|halaman|nomor|bagian|kode(?:nya)?|program(?:nya)?|rumus(?:nya)?)\b/i.test(clean)) {
+  if (/\b(boleh|mau|coba|ayo|gas|jelas(?:in|kan)|maksud(?:nya)?|rangkum(?:in|kan)?|ringkas(?:in|kan)?|apa(?:kah)?|kenapa|mengapa|bagaimana|gimana|contoh(?:nya)?|arti(?:nya)?|simpul(?:in|kan)|beda(?:nya)?|tolong|bantu|paham|bingung|poin|intinya|kerjain|kerjakan|jawab|hitung|analisis|selesaikan|buatkan|cek|lanjut(?:in|kan)?|terus|ulang(?:i)?|detail(?:nya)?|slide|halaman|nomor|bagian|kode(?:nya)?|program(?:nya)?|rumus(?:nya)?)\b/i.test(clean)) {
     return true;
   }
   return clean.split(/\s+/).length >= 3;
@@ -2835,12 +2854,14 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
   const textToSend = finalText || '✅ Pembacaan selesai.';
   const sentMsg = await reply(textToSend);
 
+  let savedAsLmsList = false;
   if (sentMsg?.key?.id && /\d+[\.\)]\s+/.test(textToSend)) {
     try {
       const dbItems = await integrationService.getRecentLmsMaterials(120);
       const candidates = [...liveNewItems, ...(dbItems || [])];
       const itemsMap = buildLmsNumberedMap(textToSend, candidates);
       if (itemsMap.size > 0) {
+        savedAsLmsList = true;
         recentLmsListReplies.set(sentMsg.key.id, {
           requesterNumber: messageInfo.senderNumber,
           createdAt: Date.now(),
@@ -2852,6 +2873,21 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
         }
       }
     } catch (_) { }
+  }
+
+  // Aktifkan juga rantai multi-reply untuk semua jawaban penjelasan AI dari !bot pan
+  if (sentMsg?.key?.id && !savedAsLmsList && exams.length === 0 && schedules.length === 0) {
+    recordSentLmsDoc(sentMsg.key.id, {
+      isAiThread: true,
+      courseId: '',
+      title: 'Diskusi AI Kelas',
+      courseName: 'Asisten AI',
+      extracted: { kind: 'text', text: '', attachment: null },
+      history: [
+        { role: 'user', content: userMessage },
+        { role: 'assistant', content: textToSend }
+      ]
+    });
   }
 
   if (exams.length > 0 || schedules.length > 0) {
@@ -3057,6 +3093,20 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
     } catch (_) { }
   }
 
+  // Kasus 2b: Fallback jika jawaban teks AI dikirim sebelum server restart -> ambil teks pesan bot yang di-quote
+  if (!docMeta && messageInfo.quotedBotText) {
+    docMeta = {
+      isAiThread: true,
+      courseId: '',
+      title: 'Diskusi Lanjutan AI',
+      courseName: 'Asisten AI',
+      extracted: { kind: 'text', text: '', attachment: null },
+      history: [
+        { role: 'assistant', content: String(messageInfo.quotedBotText).slice(0, 6000) }
+      ]
+    };
+  }
+
   if (!docMeta) return false;
 
   lastPanUsedAt = Date.now();
@@ -3118,6 +3168,7 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
 
     recordSentLmsDoc(sentReply.key.id, {
       ...docMeta,
+      isAiThread: true,
       extracted: ext,
       history: nextHistory
     });
