@@ -2710,18 +2710,6 @@ export function formatLmsCourseBySection(courseName, items = []) {
 }
 
 export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = false) {
-  if (!isAdmin) {
-    await reply('🔒 Perintah `!bot pan` khusus untuk Admin saja guna mencegah spam AI.');
-    return;
-  }
-
-  const elapsed = Date.now() - lastPanUsedAt;
-  if (elapsed < PAN_COOLDOWN_MS) {
-    const remainingSec = Math.ceil((PAN_COOLDOWN_MS - elapsed) / 1000);
-    await reply(`⏳ Tunggu *${remainingSec} detik* lagi sebelum menggunakan \`!bot pan\` kembali.`);
-    return;
-  }
-
   const promptTextRaw = String(rawText || '').replace(/^!bot\s+pan\b\s*/i, '').trim();
   let attachment = null;
   try {
@@ -2730,20 +2718,15 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
     console.warn('[AI WA MEDIA ERROR]', dlErr.message);
   }
 
-  if (!promptTextRaw && !attachment) {
-    await reply(
-      `🤖 *Asisten AI Kelas (!bot pan)*\n` +
-      `Khusus Admin · Jeda 10 detik\n\n` +
-      `*Contoh penggunaan:*\n` +
-      `• \`!bot pan liatin lms matkul algo\`\n` +
-      `• \`!bot pan jadwal kuliah hari ini & ujian terdekat\`\n` +
-      `• Kirim / balas foto jadwal UTS atau jadwal kuliah dengan caption \`!bot pan masukkan ke database\``
-    );
-    return;
-  }
-
+  // Daftar materi LMS terbuka untuk semua mahasiswa di grup (tidak perlu Admin)
   const lmsListMatch = !attachment && promptTextRaw.match(/^(?:(?:coba|tolong)\s+)?(?:liat(?:in|kan)?|cek|tampil(?:kan)?|buka|list|daftar)?\s*lms(?:\s+(?:matkul|mata\s+kuliah))?\s+(.+)$/i);
   if (lmsListMatch && lmsListMatch[1]) {
+    const elapsedLms = Date.now() - lastPanUsedAt;
+    if (elapsedLms < PAN_COOLDOWN_MS) {
+      const remainingSec = Math.ceil((PAN_COOLDOWN_MS - elapsedLms) / 1000);
+      await reply(`⏳ Tunggu *${remainingSec} detik* lagi sebelum menggunakan perintah ini kembali.`);
+      return;
+    }
     lastPanUsedAt = Date.now();
     try {
       const found = await integrationService.findLmsCourseMaterials(lmsListMatch[1].trim(), messageService);
@@ -2762,6 +2745,30 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
     } catch (err) {
       console.warn('[LMS LIST QUERY]', err.message);
     }
+  }
+
+  if (!isAdmin) {
+    await reply('🔒 Perintah `!bot pan` (non-LMS) khusus untuk Admin saja guna mencegah spam AI.');
+    return;
+  }
+
+  const elapsed = Date.now() - lastPanUsedAt;
+  if (elapsed < PAN_COOLDOWN_MS) {
+    const remainingSec = Math.ceil((PAN_COOLDOWN_MS - elapsed) / 1000);
+    await reply(`⏳ Tunggu *${remainingSec} detik* lagi sebelum menggunakan \`!bot pan\` kembali.`);
+    return;
+  }
+
+  if (!promptTextRaw && !attachment) {
+    await reply(
+      `🤖 *Asisten AI Kelas (!bot pan)*\n` +
+      `AI Umum khusus Admin · LMS terbuka untuk semua · Jeda 10 detik\n\n` +
+      `*Contoh penggunaan:*\n` +
+      `• \`!bot pan liatin lms matkul algo\`\n` +
+      `• \`!bot pan jadwal kuliah hari ini & ujian terdekat\`\n` +
+      `• Kirim / balas foto jadwal UTS atau jadwal kuliah dengan caption \`!bot pan masukkan ke database\``
+    );
+    return;
   }
 
   const aiConfig = await aiService.getAIConfig(messageService);
@@ -2884,11 +2891,6 @@ export async function handleLmsNumberReply(sock, messageInfo, stanzaId, isAdmin 
 
   const entry = recentLmsListReplies.get(stanzaId);
   if (!entry) return false;
-
-  if (senderNumber !== entry.requesterNumber && !isAdmin) {
-    await reply('🔒 Hanya pengirim perintah awal atau Admin yang bisa meminta file dari daftar ini.');
-    return true;
-  }
 
   const nums = Array.from(new Set(
     String(rawText || '')
