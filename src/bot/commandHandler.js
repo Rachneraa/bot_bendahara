@@ -2611,6 +2611,67 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
 }
 }
 
+export function formatLmsCourseBySection(courseName, items = []) {
+  const sections = [];
+  const sectionMap = new Map();
+
+  for (const it of items) {
+    const secName = (it.section_name || it.sectionName || 'Umum').trim();
+    if (!sectionMap.has(secName)) {
+      const bucket = { name: secName, materi: [], tugas: [], video: [] };
+      sectionMap.set(secName, bucket);
+      sections.push(bucket);
+    }
+    const bucket = sectionMap.get(secName);
+    const t = String(it.item_type || it.itemType || 'resource').toLowerCase();
+    if (t === 'assign') bucket.tugas.push(it);
+    else if (t === 'url') bucket.video.push(it);
+    else bucket.materi.push(it);
+  }
+
+  const itemsMap = new Map();
+  let counter = 1;
+  const blocks = [];
+
+  for (const sec of sections) {
+    const lines = [`*${sec.name}*`];
+    if (sec.materi.length > 0) {
+      lines.push('Materi:');
+      for (const it of sec.materi) {
+        itemsMap.set(counter, it);
+        lines.push(`${counter}. ${it.title}`);
+        counter++;
+      }
+    }
+    if (sec.tugas.length > 0) {
+      lines.push('Tugas:');
+      for (const it of sec.tugas) {
+        itemsMap.set(counter, it);
+        lines.push(`${counter}. ${it.title}`);
+        counter++;
+      }
+    }
+    if (sec.video.length > 0) {
+      lines.push('Video:');
+      for (const it of sec.video) {
+        itemsMap.set(counter, it);
+        lines.push(`${counter}. ${it.title}`);
+        counter++;
+      }
+    }
+    if (lines.length > 1) {
+      blocks.push(lines.join('\n'));
+    }
+  }
+
+  const text =
+    `📚 *LMS UNIKOM — ${courseName}*\n\n` +
+    `${blocks.join('\n\n')}\n\n` +
+    `_Balas pesan ini dengan angka (misal: 1 atau 1, 3) untuk mengunduh file / ambil link._`;
+
+  return { text, itemsMap };
+}
+
 export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = false) {
   if (!isAdmin) {
     await reply('🔒 Perintah `!bot pan` khusus untuk Admin saja guna mencegah spam AI.');
@@ -2642,6 +2703,28 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
       `• Kirim / balas foto jadwal UTS atau jadwal kuliah dengan caption \`!bot pan masukkan ke database\``
     );
     return;
+  }
+
+  const lmsListMatch = !attachment && promptTextRaw.match(/^(?:(?:coba|tolong)\s+)?(?:liat(?:in|kan)?|cek|tampil(?:kan)?|buka|list|daftar)?\s*lms(?:\s+(?:matkul|mata\s+kuliah))?\s+(.+)$/i);
+  if (lmsListMatch && lmsListMatch[1]) {
+    lastPanUsedAt = Date.now();
+    try {
+      const found = await integrationService.findLmsCourseMaterials(lmsListMatch[1].trim(), messageService);
+      if (found && found.items && found.items.length > 0) {
+        const { text, itemsMap } = formatLmsCourseBySection(found.courseName, found.items);
+        const sentMsg = await reply(text);
+        if (sentMsg?.key?.id && itemsMap.size > 0) {
+          recentLmsListReplies.set(sentMsg.key.id, {
+            requesterNumber: messageInfo.senderNumber,
+            createdAt: Date.now(),
+            itemsMap
+          });
+        }
+        return;
+      }
+    } catch (err) {
+      console.warn('[LMS LIST QUERY]', err.message);
+    }
   }
 
   const aiConfig = await aiService.getAIConfig(messageService);

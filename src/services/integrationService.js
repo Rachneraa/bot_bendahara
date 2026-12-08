@@ -672,9 +672,23 @@ async function fetchEnrolledCourses({ baseUrl, cookie, sesskey, myHtml }) {
   return Array.from(coursesMap.values());
 }
 
+function extractSectionHeaders(courseHtml = '') {
+  const sections = [];
+  const secRegex = /<h3[^>]*class=["'][^"']*sectionname[^"']*["'][^>]*>([\s\S]*?)<\/h3>/gi;
+  let sm;
+  while ((sm = secRegex.exec(courseHtml)) !== null) {
+    const cleanTitle = decodeHtmlEntities(sm[1]).replace(/\s*(Collapse|Expand)\s*$/i, '').trim();
+    if (cleanTitle) {
+      sections.push({ index: sm.index, name: cleanTitle });
+    }
+  }
+  return sections;
+}
+
 export function parseCourseActivities(courseHtml = '', courseId, courseName, baseUrl) {
   const items = [];
   const seenModKeys = new Set();
+  const sections = extractSectionHeaders(courseHtml);
   const modRegex = /<a[^>]+href=["']([^"']*\/mod\/(resource|folder|url|assign)\/view\.php\?id=(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
 
   let m;
@@ -688,6 +702,14 @@ export function parseCourseActivities(courseHtml = '', courseId, courseName, bas
     if (!title || seenModKeys.has(itemKey)) continue;
     seenModKeys.add(itemKey);
 
+    let sectionName = 'Umum';
+    for (let i = sections.length - 1; i >= 0; i--) {
+      if (sections[i].index < m.index) {
+        sectionName = sections[i].name;
+        break;
+      }
+    }
+
     items.push({
       courseId: String(courseId),
       courseName,
@@ -695,6 +717,7 @@ export function parseCourseActivities(courseHtml = '', courseId, courseName, bas
       itemKey,
       itemType,
       title,
+      sectionName,
       url: new URL(rawUrl, baseUrl).toString()
     });
   }
@@ -725,6 +748,7 @@ function extractFolderFiles(folderHtml = '', folderItem, baseUrl) {
       itemKey,
       itemType: 'folder_file',
       title: `${folderItem.title} / ${cleanName}`,
+      sectionName: folderItem.sectionName || 'Umum',
       url: absUrl
     });
   }
@@ -768,9 +792,9 @@ export async function scanLmsMaterials(messageService) {
   if (existingCount === 0 && allItems.length > 0) {
     for (const item of allItems) {
       await query(
-        `INSERT IGNORE INTO lms_seen_items (course_id, course_name, module_id, item_key, item_type, title, url, sent_to_group)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
-        [item.courseId, item.courseName.slice(0, 200), item.moduleId, item.itemKey.slice(0, 191), item.itemType, item.title.slice(0, 255), item.url]
+        `INSERT IGNORE INTO lms_seen_items (course_id, course_name, module_id, item_key, item_type, title, url, section_name, sent_to_group)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        [item.courseId, item.courseName.slice(0, 200), item.moduleId, item.itemKey.slice(0, 191), item.itemType, item.title.slice(0, 255), item.url, (item.sectionName || 'Umum').slice(0, 200)]
       );
     }
     return {
@@ -782,8 +806,17 @@ export async function scanLmsMaterials(messageService) {
     };
   }
 
-  const existingRows = await query('SELECT item_key FROM lms_seen_items');
+  const existingRows = await query('SELECT item_key, section_name FROM lms_seen_items');
   const seenSet = new Set(existingRows.map(r => r.item_key));
+  const emptySectionSet = new Set(existingRows.filter(r => !r.section_name).map(r => r.item_key));
+
+  for (const it of allItems) {
+    const k = it.itemKey.slice(0, 191);
+    if (emptySectionSet.has(k) && it.sectionName) {
+      await query('UPDATE lms_seen_items SET section_name = ? WHERE item_key = ?', [it.sectionName.slice(0, 200), k]);
+    }
+  }
+
   const newItems = allItems.filter(it => !seenSet.has(it.itemKey.slice(0, 191)));
 
   return {
@@ -797,8 +830,8 @@ export async function scanLmsMaterials(messageService) {
 
 export async function markLmsItemSeen(item, sentToGroup = 1) {
   await query(
-    `INSERT IGNORE INTO lms_seen_items (course_id, course_name, module_id, item_key, item_type, title, url, sent_to_group)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT IGNORE INTO lms_seen_items (course_id, course_name, module_id, item_key, item_type, title, url, section_name, sent_to_group)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       item.courseId,
       String(item.courseName || '').slice(0, 200),
@@ -807,6 +840,7 @@ export async function markLmsItemSeen(item, sentToGroup = 1) {
       item.itemType || 'resource',
       String(item.title || '').slice(0, 255),
       item.url || null,
+      String(item.sectionName || 'Umum').slice(0, 200),
       sentToGroup ? 1 : 0
     ]
   );
@@ -877,7 +911,7 @@ export async function downloadMoodleFile(fileUrl, cookie, maxBytes = 25 * 1024 *
 export async function getRecentLmsMaterials(limit = 15) {
   try {
     const rows = await query(
-      `SELECT course_name, item_type, title, url, first_seen_at
+      `SELECT id, course_id, course_name, item_type, title, url, section_name, first_seen_at
        FROM lms_seen_items
        ORDER BY first_seen_at DESC
        LIMIT ?`,
@@ -887,6 +921,88 @@ export async function getRecentLmsMaterials(limit = 15) {
   } catch (_) {
     return [];
   }
+}
+
+const COURSE_ALIASES = {
+  algo: 'algoritma',
+  web: 'pemrograman web',
+  basdat: 'basis data',
+  kal: 'kalkulus',
+  indo: 'bahasa indonesia',
+  pai: 'agama',
+  lokom: 'logika komputasi',
+  logkom: 'logika komputasi',
+  siscer: 'sistem cerdas',
+  ppk: 'pola pikir komputasional'
+};
+
+export async function findLmsCourseMaterials(courseQuery = '', messageService = null) {
+  const qRaw = String(courseQuery || '').trim().toLowerCase();
+  if (!qRaw) return null;
+
+  const words = qRaw.split(/\s+/).filter(Boolean).map(w => COURSE_ALIASES[w] || w);
+  const expanded = words.join(' ');
+
+  let courses = await query('SELECT DISTINCT course_id, course_name FROM lms_seen_items');
+  if ((!courses || courses.length === 0) && messageService) {
+    try {
+      await Promise.race([
+        scanLmsMaterials(messageService),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 6000))
+      ]);
+      courses = await query('SELECT DISTINCT course_id, course_name FROM lms_seen_items');
+    } catch (_) {}
+  }
+  if (!courses || courses.length === 0) return null;
+
+  let bestCourse = null;
+  let bestScore = 0;
+  for (const c of courses) {
+    const cname = String(c.course_name || '').toLowerCase();
+    let score = 0;
+    if (cname.includes(expanded)) score += 100;
+    if (cname.includes(qRaw)) score += 90;
+    for (const w of words) {
+      if (w.length >= 2 && cname.includes(w)) score += 20;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestCourse = c;
+    }
+  }
+
+  if (!bestCourse || bestScore === 0) return null;
+
+  let items = await query(
+    `SELECT id, course_id, course_name, item_type, title, url, section_name
+     FROM lms_seen_items
+     WHERE course_id = ?
+     ORDER BY id ASC`,
+    [bestCourse.course_id]
+  );
+
+  // Jika data lama belum punya section_name, sinkronkan sebentar agar Pertemuan tampil rapi
+  if (messageService && items.some(it => !it.section_name)) {
+    try {
+      await Promise.race([
+        scanLmsMaterials(messageService),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 6000))
+      ]);
+      items = await query(
+        `SELECT id, course_id, course_name, item_type, title, url, section_name
+         FROM lms_seen_items
+         WHERE course_id = ?
+         ORDER BY id ASC`,
+        [bestCourse.course_id]
+      );
+    } catch (_) {}
+  }
+
+  return {
+    courseId: bestCourse.course_id,
+    courseName: bestCourse.course_name,
+    items
+  };
 }
 
 export default {
@@ -903,6 +1019,7 @@ export default {
   markLmsItemSeen,
   downloadMoodleFile,
   getRecentLmsMaterials,
+  findLmsCourseMaterials,
   fetchUpcomingLmsEvents,
   isExcludedEmail,
   filterGmailEmails,

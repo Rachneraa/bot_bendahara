@@ -273,7 +273,7 @@ export async function buildClassSystemContext({
 
     if (lmsMatResult.status === 'fulfilled' && Array.isArray(lmsMatResult.value) && lmsMatResult.value.length > 0) {
       lmsMaterialLines = lmsMatResult.value.map(m =>
-        `- [${(m.item_type || 'materi').toUpperCase()}] ${m.course_name}: ${m.title}${m.url ? ` | Link: ${m.url}` : ''}`
+        `- [${(m.item_type || 'materi').toUpperCase()}] ${m.course_name}${m.section_name ? ` (${m.section_name})` : ''}: ${m.title}${m.url ? ` | Link: ${m.url}` : ''}`
       ).join('\n');
     }
 

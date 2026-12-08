@@ -109,6 +109,7 @@ async function ensureSchemaMigrations() {
         item_type VARCHAR(30) NOT NULL DEFAULT 'resource',
         title VARCHAR(255) NOT NULL,
         url TEXT NULL,
+        section_name VARCHAR(200) NULL,
         sent_to_group TINYINT(1) NOT NULL DEFAULT 0,
         first_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         UNIQUE KEY uniq_lms_item (item_key),
@@ -116,6 +117,10 @@ async function ensureSchemaMigrations() {
         INDEX idx_lms_seen_at (first_seen_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+
+    try {
+      await query('ALTER TABLE lms_seen_items ADD COLUMN section_name VARCHAR(200) NULL AFTER url');
+    } catch (_) {}
   } catch (err) {
     console.warn('[DB] Peringatan migrasi tabel ujian/AI/LMS:', err.message);
   }
