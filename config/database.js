@@ -121,6 +121,15 @@ async function ensureSchemaMigrations() {
     try {
       await query('ALTER TABLE lms_seen_items ADD COLUMN section_name VARCHAR(200) NULL AFTER url');
     } catch (_) {}
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS web_sessions (
+        sid VARCHAR(128) NOT NULL PRIMARY KEY,
+        sess MEDIUMTEXT NOT NULL,
+        expires_at BIGINT NOT NULL,
+        INDEX idx_sess_expires (expires_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
   } catch (err) {
     console.warn('[DB] Peringatan migrasi tabel ujian/AI/LMS:', err.message);
   }
@@ -164,8 +173,81 @@ export async function initDatabase() {
   }
 }
 
+export function createMySqlSessionStore(sessionPkg) {
+  const Store = sessionPkg.Store;
+  const DEFAULT_TTL_MS = 1000 * 60 * 60 * 24 * 7;
+
+  class MySqlSessionStore extends Store {
+    constructor() {
+      super();
+      this.lastPrune = 0;
+    }
+
+    async _maybePrune() {
+      const now = Date.now();
+      if (now - this.lastPrune < 15 * 60 * 1000) return;
+      this.lastPrune = now;
+      try {
+        await query('DELETE FROM web_sessions WHERE expires_at < ?', [now]);
+      } catch (_) {}
+    }
+
+    get(sid, cb) {
+      query('SELECT sess, expires_at FROM web_sessions WHERE sid = ? LIMIT 1', [sid])
+        .then(rows => {
+          if (!rows || rows.length === 0) return cb(null, null);
+          if (Number(rows[0].expires_at) < Date.now()) {
+            query('DELETE FROM web_sessions WHERE sid = ?', [sid]).catch(() => {});
+            return cb(null, null);
+          }
+          try {
+            return cb(null, JSON.parse(rows[0].sess));
+          } catch (e) {
+            return cb(null, null);
+          }
+        })
+        .catch(() => cb(null, null));
+    }
+
+    set(sid, sessObj, cb) {
+      this._maybePrune();
+      const maxAge = sessObj?.cookie?.maxAge || DEFAULT_TTL_MS;
+      const expiresAt = sessObj?.cookie?.expires
+        ? new Date(sessObj.cookie.expires).getTime()
+        : (Date.now() + Number(maxAge));
+      const data = JSON.stringify(sessObj);
+      query(
+        `INSERT INTO web_sessions (sid, sess, expires_at) VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE sess = VALUES(sess), expires_at = VALUES(expires_at)`,
+        [sid, data, expiresAt]
+      )
+        .then(() => cb && cb(null))
+        .catch(() => cb && cb(null));
+    }
+
+    destroy(sid, cb) {
+      query('DELETE FROM web_sessions WHERE sid = ?', [sid])
+        .then(() => cb && cb(null))
+        .catch(() => cb && cb(null));
+    }
+
+    touch(sid, sessObj, cb) {
+      const maxAge = sessObj?.cookie?.maxAge || DEFAULT_TTL_MS;
+      const expiresAt = sessObj?.cookie?.expires
+        ? new Date(sessObj.cookie.expires).getTime()
+        : (Date.now() + Number(maxAge));
+      query('UPDATE web_sessions SET expires_at = ? WHERE sid = ?', [expiresAt, sid])
+        .then(() => cb && cb(null))
+        .catch(() => cb && cb(null));
+    }
+  }
+
+  return new MySqlSessionStore();
+}
+
 export default {
   pool,
   query,
-  initDatabase
+  initDatabase,
+  createMySqlSessionStore
 };

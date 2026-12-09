@@ -29,7 +29,7 @@ process.on('exit', (code) => {
   } catch (_) {}
 });
 
-import { initDatabase } from './config/database.js';
+import { initDatabase, createMySqlSessionStore } from './config/database.js';
 import { initBaileys, botState } from './src/bot/baileys.js';
 import { startScheduler } from './src/services/scheduler.js';
 import webRoutes from './src/routes/webRoutes.js';
@@ -50,8 +50,9 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 
-// Session Middleware
+// Session Middleware (disimpan di MySQL agar tetap login walau server Passenger restart)
 app.use(session({
+  store: createMySqlSessionStore(session),
   secret: process.env.SESSION_SECRET || 'bot_bendahara_default_secret_key',
   resave: false,
   saveUninitialized: false,

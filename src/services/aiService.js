@@ -467,11 +467,29 @@ function decodeTextAttachment(attachment) {
   }
 }
 
-function resolveCustomEndpoint(rawUrl) {
+export function buildCustomEndpointCandidates(rawUrl) {
   const clean = String(rawUrl || '').trim().replace(/\/+$/, '');
-  if (!clean) return '';
-  if (/\/chat\/completions$/i.test(clean)) return clean;
-  return `${clean}/chat/completions`;
+  if (!clean) return [];
+  if (/\/chat\/completions$/i.test(clean)) return [clean];
+  if (/\/v\d+(?:beta)?$/i.test(clean)) return [`${clean}/chat/completions`];
+  // Jika user mengisi root domain tanpa /v1 (misal https://api.aivene.com), coba /v1/chat/completions lebih dulu lalu fallback /chat/completions
+  return [`${clean}/v1/chat/completions`, `${clean}/chat/completions`];
+}
+
+async function parseJsonApiResponse(resp, targetUrl, providerLabel) {
+  const rawBody = await resp.text();
+  try {
+    return { ok: true, data: JSON.parse(rawBody) };
+  } catch (_) {
+    const isHtml = /^\s*</.test(rawBody);
+    return {
+      ok: false,
+      isHtml,
+      errorMessage: isHtml
+        ? `${providerLabel} (${targetUrl}) mengembalikan halaman HTML (HTTP ${resp.status}), bukan JSON API. Pastikan Base URL adalah endpoint API (misal diakhiri /v1), bukan URL halaman web/dashboard.`
+        : `${providerLabel} mengembalikan respons tidak valid (HTTP ${resp.status}): ${rawBody.slice(0, 140)}`
+    };
+  }
 }
 
 export async function chatWithProvider({
@@ -539,7 +557,9 @@ export async function chatWithProvider({
       })
     });
 
-    const data = await resp.json();
+    const parsed = await parseJsonApiResponse(resp, url, 'Google Gemini');
+    if (!parsed.ok) throw new Error(parsed.errorMessage);
+    const data = parsed.data;
     if (!resp.ok) {
       throw new Error(data?.error?.message || `Gemini API error (${resp.status})`);
     }
@@ -597,25 +617,52 @@ export async function chatWithProvider({
     headers['X-Title'] = 'Chika Bot Asisten AI';
   }
 
-  const targetEndpoint = provider === 'custom' ? resolveCustomEndpoint(customUrl) : cfg.endpoint;
+  const endpointCandidates = provider === 'custom'
+    ? buildCustomEndpointCandidates(customUrl)
+    : [cfg.endpoint];
 
-  const resp = await fetch(targetEndpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: chosenModel,
-      messages,
-      temperature: 0.4
-    })
+  const payload = JSON.stringify({
+    model: chosenModel,
+    messages,
+    temperature: 0.4
   });
 
-  const data = await resp.json();
-  if (!resp.ok) {
-    throw new Error(data?.error?.message || `${cfg.label} error (${resp.status})`);
+  let lastError = null;
+  for (let i = 0; i < endpointCandidates.length; i++) {
+    const targetEndpoint = endpointCandidates[i];
+    const isLast = i === endpointCandidates.length - 1;
+
+    const resp = await fetch(targetEndpoint, {
+      method: 'POST',
+      headers,
+      body: payload
+    });
+
+    const parsed = await parseJsonApiResponse(resp, targetEndpoint, cfg.label);
+    if (!parsed.ok) {
+      lastError = new Error(parsed.errorMessage);
+      if (!isLast && (resp.status === 404 || parsed.isHtml)) {
+        continue;
+      }
+      throw lastError;
+    }
+
+    const data = parsed.data;
+    if (!resp.ok) {
+      const errMsg = data?.error?.message || data?.message || `${cfg.label} error (${resp.status})`;
+      lastError = new Error(errMsg);
+      if (!isLast && resp.status === 404) {
+        continue;
+      }
+      throw lastError;
+    }
+
+    const text = data?.choices?.[0]?.message?.content?.trim();
+    if (!text) throw new Error('AI tidak mengembalikan teks jawaban.');
+    return text;
   }
-  const text = data?.choices?.[0]?.message?.content?.trim();
-  if (!text) throw new Error('AI tidak mengembalikan teks jawaban.');
-  return text;
+
+  throw lastError || new Error('Gagal menghubungi endpoint Custom AI.');
 }
 
 export default {

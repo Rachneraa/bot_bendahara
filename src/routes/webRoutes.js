@@ -64,6 +64,13 @@ async function resolveBotState(forceRefresh = false) {
 // Middleware verifikasi session login + injeksi state sidebar global
 export async function requireAuth(req, res, next) {
   if (!req.session || !req.session.user) {
+    if (req.path.startsWith('/api/') || String(req.headers.accept || '').includes('application/json')) {
+      return res.status(401).json({
+        success: false,
+        sessionExpired: true,
+        message: 'Sesi login berakhir. Silakan muat ulang halaman dan login kembali.'
+      });
+    }
     return res.redirect('/login');
   }
   res.locals.user = req.session.user;
