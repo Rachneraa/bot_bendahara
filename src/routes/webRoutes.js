@@ -1631,27 +1631,43 @@ router.get('/ai', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/ai/integrasi', requireAuth, async (req, res) => {
+router.get('/integrasi', requireAuth, async (req, res) => {
   try {
-    const integrations = await integrationService.getIntegrationStatus(messageService);
+    const [integrations, aiConfig] = await Promise.all([
+      integrationService.getIntegrationStatus(messageService),
+      aiService.getAIConfig(messageService)
+    ]);
     const gdriveRedirectUri = gdriveService.resolveGdriveRedirectUri(req);
-    res.render('ai-integrasi', {
+    const allowedTabs = ['lms', 'gdrive', 'gmail', 'ai'];
+    const reqTab = String(req.query.tab || '').toLowerCase();
+    const activeTab = allowedTabs.includes(reqTab)
+      ? reqTab
+      : ((req.query.gdrive || req.query.gdrive_error) ? 'gdrive' : 'lms');
+
+    res.render('integrasi', {
       user: req.session.user,
       integrations,
+      aiConfig,
+      activeTab,
       gdriveRedirectUri,
       gdriveStatus: req.query.gdrive ? String(req.query.gdrive) : '',
       gdriveError: req.query.gdrive_error ? String(req.query.gdrive_error) : ''
     });
   } catch (err) {
-    res.status(500).send('Error loading Integrasi LMS & Gmail: ' + err.message);
+    res.status(500).send('Error loading halaman Integrasi: ' + err.message);
   }
 });
 
-router.get('/ai/integrasi/gdrive/auth', requireAuth, async (req, res) => {
+router.get('/ai/integrasi', requireAuth, (req, res) => {
+  const qs = new URLSearchParams(req.query).toString();
+  res.redirect('/integrasi' + (qs ? `?${qs}` : ''));
+});
+
+router.get(['/ai/integrasi/gdrive/auth', '/integrasi/gdrive/auth'], requireAuth, async (req, res) => {
   try {
     const cfg = await gdriveService.getGdriveConfig(messageService);
     if (!cfg.clientId || !cfg.clientSecret) {
-      return res.redirect('/ai/integrasi?gdrive_error=' + encodeURIComponent('Simpan Client ID dan Client Secret terlebih dahulu sebelum menghubungkan Google Drive.'));
+      return res.redirect('/integrasi?tab=gdrive&gdrive_error=' + encodeURIComponent('Simpan Client ID dan Client Secret terlebih dahulu sebelum menghubungkan Google Drive.'));
     }
     const state = crypto.randomBytes(16).toString('hex');
     req.session.gdriveOAuthState = state;
@@ -1663,7 +1679,7 @@ router.get('/ai/integrasi/gdrive/auth', requireAuth, async (req, res) => {
     });
     res.redirect(authUrl);
   } catch (err) {
-    res.redirect('/ai/integrasi?gdrive_error=' + encodeURIComponent(err.message));
+    res.redirect('/integrasi?tab=gdrive&gdrive_error=' + encodeURIComponent(err.message));
   }
 });
 
@@ -1706,10 +1722,10 @@ router.get('/ai/integrasi/gdrive/callback', requireAuth, async (req, res) => {
     ]);
     gdriveService.invalidateGdriveTokenCache();
 
-    res.redirect('/ai/integrasi?gdrive=connected');
+    res.redirect('/integrasi?tab=gdrive&gdrive=connected');
   } catch (err) {
     console.error('[GDRIVE OAUTH CALLBACK ERROR]', err.message);
-    res.redirect('/ai/integrasi?gdrive_error=' + encodeURIComponent(err.message));
+    res.redirect('/integrasi?tab=gdrive&gdrive_error=' + encodeURIComponent(err.message));
   }
 });
 

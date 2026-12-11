@@ -34,9 +34,9 @@
   </div>
 
   <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
-    <a href="/ai/integrasi" class="btn btn-secondary btn-sm" style="padding: 8px 14px;" id="btnOpenIntegrations">
-      <svg class="ic"><use href="#ic-calendar"/></svg> Integrasi LMS & Gmail
-      <% if (integ.lms?.connected || integ.gmail?.connected) { %>
+    <a href="/integrasi" class="btn btn-secondary btn-sm" style="padding: 8px 14px;" id="btnOpenIntegrations">
+      <svg class="ic"><use href="#ic-link"/></svg> Kelola Integrasi
+      <% if (integ.lms?.connected || integ.gdrive?.connected || integ.gmail?.connected) { %>
         <span style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #10b981; margin-left: 4px;"></span>
       <% } %>
     </a>
