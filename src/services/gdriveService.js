@@ -48,6 +48,49 @@ function sanitizeFolderName(name, fallback = 'Umum') {
 }
 
 /**
+ * Tentukan nama folder kategori di dalam folder matkul: 'TUGAS' untuk assign, 'PPT' untuk materi.
+ */
+export function resolveDriveCategoryFolder(itemType) {
+  return String(itemType || '').toLowerCase() === 'assign' ? 'TUGAS' : 'PPT';
+}
+
+/**
+ * Normalisasi nama folder pertemuan menjadi "Pertemuan <angka/label>".
+ */
+export function resolvePertemuanFolderName(sectionName = '', title = '', fileName = '') {
+  const candidates = [sectionName, title, fileName].map(v => String(v || '').trim()).filter(Boolean);
+
+  for (const text of candidates) {
+    const m = text.match(/\b(?:pertemuan|pert\.?|pekan|minggu|week|topic|topik|session|sesi|modul|bab)\s*(?:ke[-:\s]*)?0*(\d{1,2})\b/i);
+    if (m) {
+      return `Pertemuan ${Number(m[1])}`;
+    }
+  }
+
+  for (const text of [title, fileName].map(v => String(v || '').trim()).filter(Boolean)) {
+    const pMatch = text.match(/^\s*p0*(\d{1,2})(?:[\s_.-]|$)/i);
+    if (pMatch) {
+      return `Pertemuan ${Number(pMatch[1])}`;
+    }
+  }
+
+  const cleanSec = sanitizeFolderName(sectionName, '');
+  if (cleanSec) {
+    if (/^0*(\d{1,2})$/.test(cleanSec)) {
+      return `Pertemuan ${Number(cleanSec)}`;
+    }
+    const isGeneric = /^(umum|general|announcements?|pengumuman|topik|topics?)$/i.test(cleanSec);
+    if (!isGeneric) {
+      return /^pertemuan\b/i.test(cleanSec)
+        ? cleanSec.replace(/^pertemuan\b/i, 'Pertemuan')
+        : sanitizeFolderName(`Pertemuan ${cleanSec}`, 'Pertemuan Umum');
+    }
+  }
+
+  return 'Pertemuan Umum';
+}
+
+/**
  * Bangun Redirect URI OAuth 2.0 secara dinamis (mendukung reverse proxy HTTPS & override .env).
  */
 export function resolveGdriveRedirectUri(req) {
@@ -459,7 +502,7 @@ export function resolveMappedCourseFolder(courseMap, item) {
 }
 
 /**
- * Pipeline utama: upload materi/tugas LMS ke folder Matkul -> Pertemuan/Section di Google Drive.
+ * Pipeline utama: upload materi/tugas LMS ke folder Matkul -> PPT/TUGAS -> Pertemuan ... di Google Drive.
  */
 export async function uploadLmsMaterialToDrive(messageService, { item, fileName, mimetype, buffer }) {
   const cfg = await getGdriveConfig(messageService);
@@ -473,8 +516,10 @@ export async function uploadLmsMaterialToDrive(messageService, { item, fileName,
   }
 
   const accessToken = await getValidAccessToken(messageService);
-  const sectionTitle = sanitizeFolderName(item.sectionName || 'Umum', 'Umum');
-  const sectionFolder = await findOrCreateSubfolder(accessToken, mapped.folderId, sectionTitle);
+  const categoryName = resolveDriveCategoryFolder(item.itemType);
+  const categoryFolder = await findOrCreateSubfolder(accessToken, mapped.folderId, categoryName);
+  const pertemuanName = resolvePertemuanFolderName(item.sectionName, item.title, fileName);
+  const sectionFolder = await findOrCreateSubfolder(accessToken, categoryFolder.id, pertemuanName);
   const target = await resolveNonConflictingFolder(accessToken, sectionFolder, fileName);
 
   const up = await uploadBufferToDrive({
@@ -492,7 +537,7 @@ export async function uploadLmsMaterialToDrive(messageService, { item, fileName,
     webViewLink: up.webViewLink,
     folderId: target.folderId,
     folderUrl: `https://drive.google.com/drive/folders/${target.folderId}`,
-    folderPath: `${mapped.folderName || mapped.folderId}/${target.folderLabel}`,
+    folderPath: `${mapped.folderName || mapped.folderId}/${categoryFolder.name}/${target.folderLabel}`,
     createdDuplicateFolder: target.createdDuplicateFolder
   };
 }
@@ -569,6 +614,8 @@ export default {
   listDriveSubfolders,
   uploadBufferToDrive,
   resolveMappedCourseFolder,
+  resolveDriveCategoryFolder,
+  resolvePertemuanFolderName,
   uploadLmsMaterialToDrive,
   saveGdriveSettings,
   disconnectGdrive,
