@@ -6,7 +6,9 @@ import jadwalService from '../services/jadwalService.js';
 import messageService from '../services/messageService.js';
 import spinService from '../services/spinService.js';
 import aiService from '../services/aiService.js';
+import crypto from 'node:crypto';
 import * as integrationService from '../services/integrationService.js';
+import * as gdriveService from '../services/gdriveService.js';
 import formatter from '../utils/formatter.js';
 import fs from 'fs';
 import path from 'path';
@@ -1632,12 +1634,119 @@ router.get('/ai', requireAuth, async (req, res) => {
 router.get('/ai/integrasi', requireAuth, async (req, res) => {
   try {
     const integrations = await integrationService.getIntegrationStatus(messageService);
+    const gdriveRedirectUri = gdriveService.resolveGdriveRedirectUri(req);
     res.render('ai-integrasi', {
       user: req.session.user,
-      integrations
+      integrations,
+      gdriveRedirectUri,
+      gdriveStatus: req.query.gdrive ? String(req.query.gdrive) : '',
+      gdriveError: req.query.gdrive_error ? String(req.query.gdrive_error) : ''
     });
   } catch (err) {
     res.status(500).send('Error loading Integrasi LMS & Gmail: ' + err.message);
+  }
+});
+
+router.get('/ai/integrasi/gdrive/auth', requireAuth, async (req, res) => {
+  try {
+    const cfg = await gdriveService.getGdriveConfig(messageService);
+    if (!cfg.clientId || !cfg.clientSecret) {
+      return res.redirect('/ai/integrasi?gdrive_error=' + encodeURIComponent('Simpan Client ID dan Client Secret terlebih dahulu sebelum menghubungkan Google Drive.'));
+    }
+    const state = crypto.randomBytes(16).toString('hex');
+    req.session.gdriveOAuthState = state;
+    const redirectUri = gdriveService.resolveGdriveRedirectUri(req);
+    const authUrl = gdriveService.buildGoogleOAuthUrl({
+      clientId: cfg.clientId,
+      redirectUri,
+      state
+    });
+    res.redirect(authUrl);
+  } catch (err) {
+    res.redirect('/ai/integrasi?gdrive_error=' + encodeURIComponent(err.message));
+  }
+});
+
+router.get('/ai/integrasi/gdrive/callback', requireAuth, async (req, res) => {
+  try {
+    if (req.query.error) {
+      throw new Error(`OAuth Google dibatalkan / gagal: ${req.query.error}`);
+    }
+    const code = String(req.query.code || '').trim();
+    if (!code) {
+      throw new Error('Kode otorisasi OAuth tidak ditemukan.');
+    }
+    if (req.session.gdriveOAuthState && req.query.state !== req.session.gdriveOAuthState) {
+      throw new Error('State OAuth tidak cocok (sesi kedaluwarsa). Silakan ulangi klik Hubungkan Google Drive.');
+    }
+    delete req.session.gdriveOAuthState;
+
+    const cfg = await gdriveService.getGdriveConfig(messageService);
+    if (!cfg.clientId || !cfg.clientSecret) {
+      throw new Error('Client ID atau Client Secret belum tersimpan.');
+    }
+
+    const redirectUri = gdriveService.resolveGdriveRedirectUri(req);
+    const tokens = await gdriveService.exchangeCodeForTokens({
+      code,
+      clientId: cfg.clientId,
+      clientSecret: cfg.clientSecret,
+      redirectUri
+    });
+
+    const refreshToken = tokens.refresh_token || cfg.refreshToken;
+    if (!refreshToken) {
+      throw new Error('Google tidak mengirimkan Refresh Token. Coba cabut akses aplikasi di myaccount.google.com/permissions lalu hubungkan ulang.');
+    }
+
+    const account = await gdriveService.fetchDriveAccountInfo(tokens.access_token);
+    await Promise.all([
+      messageService.setSetting('gdrive_refresh_token_enc', integrationService.encryptSecret(refreshToken)),
+      messageService.setSetting('gdrive_account_email', account.email || account.displayName || 'Akun Google')
+    ]);
+    gdriveService.invalidateGdriveTokenCache();
+
+    res.redirect('/ai/integrasi?gdrive=connected');
+  } catch (err) {
+    console.error('[GDRIVE OAUTH CALLBACK ERROR]', err.message);
+    res.redirect('/ai/integrasi?gdrive_error=' + encodeURIComponent(err.message));
+  }
+});
+
+router.get('/api/ai/gdrive/mapping-options', requireAuth, async (req, res) => {
+  try {
+    const refreshLive = req.query.refresh === '1';
+    const [cfg, courses] = await Promise.all([
+      gdriveService.getGdriveConfig(messageService),
+      integrationService.listLmsCoursesForMapping(messageService, { refreshLive })
+    ]);
+
+    let driveFolders = [];
+    let rootFolderMeta = null;
+    let driveWarning = '';
+
+    if (cfg.connected && cfg.rootFolderId) {
+      try {
+        const accessToken = await gdriveService.getValidAccessToken(messageService);
+        [rootFolderMeta, driveFolders] = await Promise.all([
+          gdriveService.getDriveFolderMeta(accessToken, cfg.rootFolderId),
+          gdriveService.listDriveSubfolders(accessToken, cfg.rootFolderId)
+        ]);
+      } catch (dErr) {
+        driveWarning = dErr.message;
+      }
+    }
+
+    res.json({
+      success: true,
+      courses,
+      driveFolders,
+      rootFolder: rootFolderMeta,
+      courseMap: cfg.courseMap,
+      warning: driveWarning
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
   }
 });
 
@@ -1840,7 +1949,13 @@ router.post('/api/ai/integrations', requireAuth, async (req, res) => {
       lmsMonitorEnabled,
       gmailUser,
       gmailAppPassword,
-      gmailKeywords
+      gmailKeywords,
+      gdriveEnabled,
+      gdriveClientId,
+      gdriveClientSecret,
+      gdriveRootFolderId,
+      gdriveMaxFileMb,
+      gdriveCourseMap
     } = req.body;
 
     if (action === 'disconnect_lms') {
@@ -1858,6 +1973,8 @@ router.post('/api/ai/integrations', requireAuth, async (req, res) => {
         messageService.setSetting('gmail_user', ''),
         messageService.setSetting('gmail_app_password', '')
       ]);
+    } else if (action === 'disconnect_gdrive') {
+      await gdriveService.disconnectGdrive(messageService);
     } else {
       const baseUrl = (lmsBaseUrl && String(lmsBaseUrl).trim().replace(/\/+$/, ''))
         || await messageService.getSetting('lms_base_url', 'https://lms.unikom.ac.id');
@@ -1910,6 +2027,24 @@ router.post('/api/ai/integrations', requireAuth, async (req, res) => {
       }
       if (gmailKeywords !== undefined) {
         await messageService.setSetting('gmail_filter_keywords', String(gmailKeywords).trim());
+      }
+
+      if (
+        gdriveEnabled !== undefined ||
+        gdriveClientId !== undefined ||
+        gdriveClientSecret !== undefined ||
+        gdriveRootFolderId !== undefined ||
+        gdriveMaxFileMb !== undefined ||
+        gdriveCourseMap !== undefined
+      ) {
+        await gdriveService.saveGdriveSettings(messageService, {
+          enabled: gdriveEnabled,
+          clientId: gdriveClientId,
+          clientSecret: gdriveClientSecret,
+          rootFolderId: gdriveRootFolderId,
+          maxFileMb: gdriveMaxFileMb,
+          courseMap: gdriveCourseMap
+        });
       }
     }
 
@@ -1965,6 +2100,28 @@ router.post('/api/ai/integrations/test', requireAuth, async (req, res) => {
         count: result.emails.length,
         preview: result.emails,
         message: `Gmail (${result.user}) terhubung. Ditemukan ${result.emails.length} email terbaru sesuai filter.`
+      });
+    }
+
+    if (target === 'gdrive') {
+      const cfg = await gdriveService.getGdriveConfig(messageService);
+      if (!cfg.connected) {
+        return res.status(400).json({ success: false, message: 'Google Drive belum dihubungkan via OAuth.' });
+      }
+      const accessToken = await gdriveService.getValidAccessToken(messageService);
+      const [account, rootMeta, subfolders] = await Promise.all([
+        gdriveService.fetchDriveAccountInfo(accessToken),
+        gdriveService.getDriveFolderMeta(accessToken, cfg.rootFolderId),
+        gdriveService.listDriveSubfolders(accessToken, cfg.rootFolderId)
+      ]);
+      const canEdit = rootMeta.capabilities?.canAddChildren !== false;
+      const permNote = canEdit ? 'Akses Editor aktif' : 'PERINGATAN: Akun ini hanya Viewer (belum Editor)';
+      return res.json({
+        success: true,
+        count: subfolders.length,
+        canEdit,
+        preview: subfolders.slice(0, 10).map(f => ({ name: f.name, id: f.id })),
+        message: `Google Drive (${account.email || account.displayName}) terhubung ke folder "${rootMeta.name}". ${permNote}. Ditemukan ${subfolders.length} subfolder matkul.`
       });
     }
 

@@ -1,7 +1,13 @@
-<%- include('layout/header', { pageTitle: 'Integrasi LMS & Gmail', pageDesc: 'Hubungkan LMS UNIKOM dan Gmail privat Admin untuk Asisten AI serta pengingat WhatsApp otomatis' }) %>
+<%- include('layout/header', { pageTitle: 'Integrasi LMS, Drive & Gmail', pageDesc: 'Hubungkan LMS UNIKOM, Google Drive kelas, dan Gmail privat Admin untuk Asisten AI serta pengingat WhatsApp otomatis' }) %>
 
 <%
-  const integ = (typeof integrations !== 'undefined' && integrations) ? integrations : { lms: {}, gmail: {} };
+  const integ = (typeof integrations !== 'undefined' && integrations) ? integrations : { lms: {}, gmail: {}, gdrive: {} };
+  const gd = integ.gdrive || {};
+  const redirectUriDisplay = (typeof gdriveRedirectUri !== 'undefined' && gdriveRedirectUri)
+    ? gdriveRedirectUri
+    : 'https://bendahara.riachoune.my.id/ai/integrasi/gdrive/callback';
+  const gdStatus = (typeof gdriveStatus !== 'undefined' && gdriveStatus) ? gdriveStatus : '';
+  const gdError = (typeof gdriveError !== 'undefined' && gdriveError) ? gdriveError : '';
 %>
 
 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px;">
@@ -10,11 +16,23 @@
       <svg class="ic"><use href="#ic-sparkles"/></svg> Asisten AI
     </a>
     <a href="/ai/integrasi" class="btn btn-primary btn-sm">
-      <svg class="ic"><use href="#ic-calendar"/></svg> Integrasi LMS & Gmail
+      <svg class="ic"><use href="#ic-calendar"/></svg> Integrasi LMS, Drive & Gmail
     </a>
   </div>
   <span class="text-muted text-sm">Cek otomatis setiap 30 menit saat bot WhatsApp terhubung</span>
 </div>
+
+<% if (gdStatus === 'connected') { %>
+  <div class="text-sm" style="margin-bottom: 18px; padding: 12px 14px; border-radius: 10px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); color: #34d399; font-weight: 500;">
+    Google Drive berhasil dihubungkan<%= gd.accountEmail ? (' (' + gd.accountEmail + ')') : '' %>! Silakan atur mapping folder mata kuliah di kartu Google Drive di bawah.
+  </div>
+<% } %>
+
+<% if (gdError) { %>
+  <div class="text-sm" style="margin-bottom: 18px; padding: 12px 14px; border-radius: 10px; background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.35); color: #f87171; font-weight: 500;">
+    Gagal menghubungkan Google Drive: <%= gdError %>
+  </div>
+<% } %>
 
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; align-items: start;">
   <!-- KARTU LMS UNIKOM -->
@@ -59,7 +77,7 @@
           <input type="password" id="integLmsCookie" placeholder="<%= integ.lms?.hasCookie ? 'Sesi aktif tersimpan' : 'Tempel nilai MoodleSession...' %>" autocomplete="off">
         </div>
         <div class="form-group">
-          <label class="form-label" for="integLmsMaxMb">Batas File (MB)</label>
+          <label class="form-label" for="integLmsMaxMb">Batas File WA (MB)</label>
           <input type="number" id="integLmsMaxMb" min="1" max="100" value="<%= integ.lms?.maxFileMb || 25 %>">
         </div>
       </div>
@@ -140,13 +158,136 @@
   </div>
 </div>
 
+<!-- KARTU GOOGLE DRIVE (AUTO-UPLOAD LMS) -->
+<div class="card" style="margin-top: 20px;">
+  <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+    <div class="card-title"><svg class="ic"><use href="#ic-folder"/></svg> Google Drive (Auto-Upload Materi & Tugas LMS)</div>
+    <span class="badge <%= gd.connected ? 'badge-success' : '' %>" id="gdriveStatusBadge">
+      <%= gd.connected ? ('Terhubung' + (gd.accountEmail ? ': ' + gd.accountEmail : '')) : (gd.hasClientCredentials ? 'Menunggu Login OAuth' : 'Belum Terhubung') %>
+    </span>
+  </div>
+
+  <p class="text-muted text-sm" style="margin-bottom: 14px;">
+    Setiap materi/lampiran tugas baru dari LMS otomatis di-upload ke folder <strong>Mata Kuliah &rarr; Pertemuan/Section</strong> di Google Drive, lalu link Drive-nya disertakan di caption WhatsApp. File besar yang melebihi batas WA (`> <%= integ.lms?.maxFileMb || 25 %> MB` s/d `<%= gd.maxFileMb || 100 %> MB`) tetap di-upload ke Drive dan dikirimkan link Drive-nya ke grup WA.
+  </p>
+
+  <div class="text-sm" style="margin-bottom: 16px; padding: 10px 12px; border-radius: 8px; background: rgba(157, 113, 232, 0.08); border: 1px solid rgba(157, 113, 232, 0.25); display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+    <div>
+      <span class="text-muted">Authorized Redirect URI (Google Cloud Console):</span><br>
+      <code id="gdriveRedirectUriCode" style="user-select: all; word-break: break-all;"><%= redirectUriDisplay %></code>
+    </div>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="copyRedirectUri()">
+      <svg class="ic"><use href="#ic-copy"/></svg> Salin URI
+    </button>
+  </div>
+
+  <form onsubmit="saveGdriveIntegration(event)">
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;">
+      <div class="form-group">
+        <label class="form-label" for="integGdriveClientId">OAuth 2.0 Client ID</label>
+        <input type="text" id="integGdriveClientId" value="<%= gd.clientId || '' %>" placeholder="1234567890-xxxx.apps.googleusercontent.com" autocomplete="off">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="integGdriveClientSecret">OAuth 2.0 Client Secret</label>
+        <input type="password" id="integGdriveClientSecret" placeholder="<%= gd.hasClientCredentials ? 'Terenkripsi (kosongkan jika tetap)' : 'GOCSPX-...' %>" autocomplete="off">
+      </div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 12px;">
+      <div class="form-group">
+        <label class="form-label" for="integGdriveRootFolder">Link / ID Folder Root Semester Google Drive</label>
+        <input type="text" id="integGdriveRootFolder" value="<%= gd.rootFolderId || '1E1HGfMeJw460tEQyY01cPgGzQD5mrYja' %>" placeholder="https://drive.google.com/drive/folders/1E1HGfMeJw460tEQyY01cPgGzQD5mrYja">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="integGdriveMaxMb">Batas File Drive (MB)</label>
+        <input type="number" id="integGdriveMaxMb" min="5" max="250" value="<%= gd.maxFileMb || 100 %>">
+      </div>
+    </div>
+
+    <label style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px; cursor: pointer;">
+      <input type="checkbox" id="integGdriveEnabled" <%= gd.enabled !== false ? 'checked' : '' %> style="width: auto;">
+      <span>Aktifkan upload otomatis materi & lampiran tugas LMS baru ke Google Drive</span>
+    </label>
+
+    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px;">
+      <button type="submit" class="btn btn-primary btn-sm" id="btnSaveGdrive">
+        <svg class="ic"><use href="#ic-save"/></svg> Simpan Pengaturan Drive
+      </button>
+      <button type="button" onclick="connectGoogleDriveOAuth()" class="btn btn-secondary btn-sm" id="btnConnectGdrive" style="border-color: rgba(157, 113, 232, 0.5);">
+        <svg class="ic"><use href="#ic-link"/></svg> <%= gd.connected ? 'Hubungkan Ulang Google Drive' : 'Hubungkan Google Drive' %>
+      </button>
+      <button type="button" onclick="testIntegration('gdrive')" class="btn btn-secondary btn-sm" id="btnTestGdrive">
+        <svg class="ic"><use href="#ic-refresh"/></svg> Tes Koneksi Drive
+      </button>
+      <% if (gd.connected) { %>
+        <button type="button" onclick="disconnectIntegration('disconnect_gdrive')" class="btn btn-secondary btn-sm" style="color: #f87171;">
+          Putus Drive
+        </button>
+      <% } %>
+    </div>
+  </form>
+
+  <div id="gdriveTestResult" style="margin-top: 14px; display: none; padding: 12px; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-color);"></div>
+
+  <!-- TABEL MAPPING MANUAL MATKUL LMS -> FOLDER GOOGLE DRIVE -->
+  <div style="margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border-color);">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+      <div>
+        <div style="font-weight: 600; font-size: 0.96rem;">Mapping Mata Kuliah LMS &rarr; Folder Google Drive</div>
+        <div class="text-muted text-sm">
+          Pilih subfolder di dalam Root Folder (atau tempel Link/ID Folder Drive manual) untuk setiap mata kuliah LMS. Terpetakan: <strong id="mappedCountLabel"><%= gd.mappedCount || 0 %></strong> matkul.
+        </div>
+      </div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="autoSuggestMapping()" id="btnAutoSuggestMap" title="Isi otomatis pilihan dropdown berdasarkan kemiripan nama matkul">
+          <svg class="ic"><use href="#ic-sparkles"/></svg> Bantu Cocokkan Draft
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="loadGdriveMappingOptions(true)" id="btnRefreshMap">
+          <svg class="ic"><use href="#ic-refresh"/></svg> Segarkan Matkul & Folder
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveCourseMapping()" id="btnSaveMap">
+          <svg class="ic"><use href="#ic-save"/></svg> Simpan Mapping Matkul
+        </button>
+      </div>
+    </div>
+
+    <div id="gdriveMappingStatus" class="text-muted text-sm" style="margin-bottom: 10px;">Memuat daftar mata kuliah dan folder Drive...</div>
+    <div id="gdriveMappingContainer" style="overflow-x: auto;"></div>
+  </div>
+</div>
+
 <script>
+  let gdriveMappingState = {
+    courses: <%- JSON.stringify(gd.knownCourses || []) %>,
+    driveFolders: [],
+    courseMap: <%- JSON.stringify(gd.courseMap || {}) %>
+  };
+
   function escapeHtml(str) {
     return String(str || '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function extractFolderIdClient(input) {
+    const raw = String(input || '').trim();
+    if (!raw) return '';
+    const m1 = raw.match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
+    if (m1) return m1[1];
+    const m2 = raw.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+    if (m2) return m2[1];
+    return /^[a-zA-Z0-9_-]{10,}$/.test(raw) ? raw : '';
+  }
+
+  function copyRedirectUri() {
+    const uri = document.getElementById('gdriveRedirectUriCode').textContent.trim();
+    navigator.clipboard.writeText(uri).then(() => {
+      alert('Redirect URI berhasil disalin:\n' + uri);
+    }).catch(() => {
+      prompt('Salin Redirect URI berikut:', uri);
+    });
   }
 
   async function saveLmsIntegration(e) {
@@ -219,9 +360,75 @@
     }
   }
 
+  function buildGdriveSettingsPayload() {
+    const payload = {
+      gdriveEnabled: document.getElementById('integGdriveEnabled').checked,
+      gdriveRootFolderId: document.getElementById('integGdriveRootFolder').value.trim(),
+      gdriveMaxFileMb: Number(document.getElementById('integGdriveMaxMb').value) || 100
+    };
+    const cid = document.getElementById('integGdriveClientId').value.trim();
+    const csec = document.getElementById('integGdriveClientSecret').value.trim();
+    if (cid) payload.gdriveClientId = cid;
+    if (csec) payload.gdriveClientSecret = csec;
+    return payload;
+  }
+
+  async function saveGdriveIntegration(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btnSaveGdrive');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan...';
+
+    try {
+      const res = await fetch('/api/ai/integrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildGdriveSettingsPayload())
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || 'Gagal menyimpan pengaturan Google Drive');
+      alert('Pengaturan Google Drive berhasil disimpan.');
+      location.reload();
+    } catch (err) {
+      alert('Gagal: ' + err.message);
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  async function connectGoogleDriveOAuth() {
+    const btn = document.getElementById('btnConnectGdrive');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Menyiapkan OAuth...';
+
+    try {
+      const payload = buildGdriveSettingsPayload();
+      const res = await fetch('/api/ai/integrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || 'Gagal menyimpan Client ID / Secret');
+      window.location.href = '/ai/integrasi/gdrive/auth';
+    } catch (err) {
+      alert('Gagal: ' + err.message);
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
   async function testIntegration(target) {
-    const outEl = document.getElementById(target === 'lms' ? 'lmsTestResult' : 'gmailTestResult');
-    const btn = document.getElementById(target === 'lms' ? 'btnTestLms' : 'btnTestGmail');
+    const mapIds = {
+      lms: ['lmsTestResult', 'btnTestLms'],
+      gmail: ['gmailTestResult', 'btnTestGmail'],
+      gdrive: ['gdriveTestResult', 'btnTestGdrive']
+    };
+    const [outId, btnId] = mapIds[target] || mapIds.lms;
+    const outEl = document.getElementById(outId);
+    const btn = document.getElementById(btnId);
     const orig = btn.innerHTML;
     outEl.style.display = 'block';
     outEl.innerHTML = '<span class="text-muted text-sm">Menguji koneksi...</span>';
@@ -235,13 +442,16 @@
       const data = await res.json();
       if (!data.success) throw new Error(data.message || 'Koneksi gagal');
 
-      let html = '<div style="color: #34d399; font-weight: 600; font-size: 0.85rem; margin-bottom: 8px;">' + escapeHtml(data.message) + '</div>';
+      const titleColor = (target === 'gdrive' && data.canEdit === false) ? '#fbbf24' : '#34d399';
+      let html = '<div style="color: ' + titleColor + '; font-weight: 600; font-size: 0.85rem; margin-bottom: 8px;">' + escapeHtml(data.message) + '</div>';
       const items = Array.isArray(data.preview) ? data.preview : [];
       if (items.length > 0) {
         html += '<ul style="margin: 0; padding-left: 18px; font-size: 0.82rem; color: var(--text-muted); display: flex; flex-direction: column; gap: 4px;">';
         items.forEach(it => {
           if (target === 'lms') {
             html += '<li><strong>' + escapeHtml(it.title) + '</strong> (' + escapeHtml(it.course || '-') + ')</li>';
+          } else if (target === 'gdrive') {
+            html += '<li><strong>' + escapeHtml(it.name) + '</strong> <code style="font-size: 0.76rem;">' + escapeHtml(it.id) + '</code></li>';
           } else {
             html += '<li><strong>' + escapeHtml(it.subject || '(Tanpa Subjek)') + '</strong> - ' + escapeHtml(it.from || '-') + '</li>';
           }
@@ -272,6 +482,237 @@
       alert('Gagal: ' + err.message);
     }
   }
+
+  function renderMappingTable() {
+    const container = document.getElementById('gdriveMappingContainer');
+    const courses = gdriveMappingState.courses || [];
+    const folders = gdriveMappingState.driveFolders || [];
+    const cmap = gdriveMappingState.courseMap || {};
+
+    if (courses.length === 0) {
+      container.innerHTML = '<div class="text-muted text-sm" style="padding: 12px; border-radius: 8px; background: rgba(255,255,255,0.02); border: 1px dashed var(--border-color);">Belum ada daftar mata kuliah LMS yang terdeteksi. Hubungkan LMS UNIKOM lalu klik <strong>Segarkan Matkul & Folder</strong>.</div>';
+      return;
+    }
+
+    const folderById = new Map(folders.map(f => [f.id, f.name]));
+
+    let html = '<table style="width: 100%; border-collapse: collapse; font-size: 0.86rem;">';
+    html += '<thead><tr style="border-bottom: 1px solid var(--border-color); text-align: left; color: var(--text-muted);">';
+    html += '<th style="padding: 8px 10px;">Mata Kuliah LMS</th>';
+    html += '<th style="padding: 8px 10px;">Pilih Subfolder di Drive Root</th>';
+    html += '<th style="padding: 8px 10px;">ID / Link Folder Drive (Manual / Hasil Pilihan)</th>';
+    html += '</tr></thead><tbody>';
+
+    courses.forEach(c => {
+      const saved = cmap[c.courseId] || {};
+      const currentId = extractFolderIdClient(typeof saved === 'string' ? saved : saved.folderId);
+      const inDropdown = currentId && folderById.has(currentId);
+
+      html += '<tr class="gdrive-map-row" data-course-id="' + escapeHtml(c.courseId) + '" data-course-name="' + escapeHtml(c.courseName) + '" style="border-bottom: 1px solid rgba(255,255,255,0.05);">';
+      html += '<td style="padding: 10px; min-width: 210px;"><strong>' + escapeHtml(c.courseName) + '</strong><br><span class="text-muted" style="font-size: 0.76rem;">ID LMS: ' + escapeHtml(c.courseId) + '</span></td>';
+
+      html += '<td style="padding: 10px; min-width: 240px;">';
+      html += '<select class="gdrive-folder-select" onchange="onSelectDriveFolder(this)" style="width: 100%;">';
+      html += '<option value="">-- Belum Dipetakan --</option>';
+      folders.forEach(f => {
+        const sel = (f.id === currentId) ? ' selected' : '';
+        html += '<option value="' + escapeHtml(f.id) + '" data-folder-name="' + escapeHtml(f.name) + '"' + sel + '>' + escapeHtml(f.name) + '</option>';
+      });
+      if (currentId && !inDropdown) {
+        const customLabel = (typeof saved === 'object' && saved.folderName) ? saved.folderName : ('Folder Manual (' + currentId.slice(0, 10) + '...)');
+        html += '<option value="' + escapeHtml(currentId) + '" data-folder-name="' + escapeHtml(customLabel) + '" selected>' + escapeHtml(customLabel) + '</option>';
+      }
+      html += '</select></td>';
+
+      html += '<td style="padding: 10px; min-width: 230px;">';
+      html += '<input type="text" class="gdrive-folder-manual" value="' + escapeHtml(currentId) + '" placeholder="Tempel Link / Folder ID Drive..." oninput="onManualDriveFolderInput(this)" style="width: 100%;">';
+      html += '</td></tr>';
+    });
+
+    html += '</tbody></table>';
+    container.innerHTML = html;
+    updateMappedCounter();
+  }
+
+  function onSelectDriveFolder(selectEl) {
+    const row = selectEl.closest('.gdrive-map-row');
+    const manualInput = row.querySelector('.gdrive-folder-manual');
+    manualInput.value = selectEl.value || '';
+    updateMappedCounter();
+  }
+
+  function onManualDriveFolderInput(inputEl) {
+    const row = inputEl.closest('.gdrive-map-row');
+    const selectEl = row.querySelector('.gdrive-folder-select');
+    const extracted = extractFolderIdClient(inputEl.value);
+    const matchingOpt = Array.from(selectEl.options).find(o => o.value === extracted);
+    if (matchingOpt) {
+      selectEl.value = extracted;
+    } else if (!extracted) {
+      selectEl.value = '';
+    }
+    updateMappedCounter();
+  }
+
+  function updateMappedCounter() {
+    const rows = document.querySelectorAll('.gdrive-map-row');
+    let count = 0;
+    rows.forEach(r => {
+      const val = extractFolderIdClient(r.querySelector('.gdrive-folder-manual')?.value || '');
+      if (val) count++;
+    });
+    const el = document.getElementById('mappedCountLabel');
+    if (el) el.textContent = String(count);
+  }
+
+  function normalizeForMatch(s) {
+    return String(s || '')
+      .toLowerCase()
+      .replace(/\b(b\.\s*indo|bahasa indonesia)\b/g, 'bahasa indonesia bindo')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function autoSuggestMapping() {
+    const folders = gdriveMappingState.driveFolders || [];
+    if (folders.length === 0) {
+      alert('Daftar subfolder Google Drive belum termuat. Pastikan Google Drive sudah terhubung lalu klik "Segarkan Matkul & Folder".');
+      return;
+    }
+
+    let matched = 0;
+    document.querySelectorAll('.gdrive-map-row').forEach(row => {
+      const manualInput = row.querySelector('.gdrive-folder-manual');
+      const selectEl = row.querySelector('.gdrive-folder-select');
+      if (extractFolderIdClient(manualInput.value)) return;
+
+      const courseNameNorm = normalizeForMatch(row.dataset.courseName || '');
+      let bestFolder = null;
+      let bestScore = 0;
+
+      folders.forEach(f => {
+        const parenMatch = String(f.name || '').match(/\(([^)]+)\)/);
+        const targetRaw = parenMatch ? parenMatch[1] : f.name;
+        const targetNorm = normalizeForMatch(targetRaw);
+        if (!targetNorm) return;
+
+        if (courseNameNorm.includes(targetNorm) || targetNorm.includes(courseNameNorm)) {
+          const score = targetNorm.length + 50;
+          if (score > bestScore) {
+            bestScore = score;
+            bestFolder = f;
+          }
+          return;
+        }
+
+        const tokens = targetNorm.split(' ').filter(t => t.length >= 3);
+        const hits = tokens.filter(t => courseNameNorm.includes(t)).length;
+        if (hits > 0 && hits >= Math.ceil(tokens.length * 0.6)) {
+          const score = hits * 10;
+          if (score > bestScore) {
+            bestScore = score;
+            bestFolder = f;
+          }
+        }
+      });
+
+      if (bestFolder) {
+        selectEl.value = bestFolder.id;
+        manualInput.value = bestFolder.id;
+        matched++;
+      }
+    });
+
+    updateMappedCounter();
+    alert(matched > 0
+      ? `Berhasil mencocokkan draft ${matched} mata kuliah. Periksa kembali lalu klik "Simpan Mapping Matkul".`
+      : 'Tidak ada matkul kosong yang cocok otomatis. Silakan pilih manual dari dropdown.');
+  }
+
+  async function loadGdriveMappingOptions(refreshLive = false) {
+    const statusEl = document.getElementById('gdriveMappingStatus');
+    const btn = document.getElementById('btnRefreshMap');
+    const orig = btn ? btn.innerHTML : '';
+    if (btn) btn.disabled = true;
+    statusEl.textContent = refreshLive
+      ? 'Mengambil daftar mata kuliah live dari LMS & subfolder dari Google Drive...'
+      : 'Memuat daftar mata kuliah & subfolder Google Drive...';
+
+    try {
+      const res = await fetch('/api/ai/gdrive/mapping-options' + (refreshLive ? '?refresh=1' : ''));
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || 'Gagal memuat opsi mapping');
+
+      gdriveMappingState.courses = Array.isArray(data.courses) ? data.courses : [];
+      gdriveMappingState.driveFolders = Array.isArray(data.driveFolders) ? data.driveFolders : [];
+      if (data.courseMap && typeof data.courseMap === 'object') {
+        gdriveMappingState.courseMap = data.courseMap;
+      }
+
+      if (data.warning) {
+        statusEl.innerHTML = '<span style="color: #fbbf24;">Catatan Drive: ' + escapeHtml(data.warning) + '</span>';
+      } else if (data.rootFolder) {
+        statusEl.innerHTML = 'Folder Root aktif: <strong>' + escapeHtml(data.rootFolder.name) + '</strong> (' + gdriveMappingState.driveFolders.length + ' subfolder matkul ditemukan).';
+      } else {
+        statusEl.textContent = 'Hubungkan Google Drive untuk memuat pilihan dropdown subfolder otomatis, atau tempel Folder ID secara manual.';
+      }
+
+      renderMappingTable();
+    } catch (err) {
+      statusEl.innerHTML = '<span style="color: #f87171;">Gagal memuat: ' + escapeHtml(err.message) + '</span>';
+      renderMappingTable();
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+      }
+    }
+  }
+
+  async function saveCourseMapping() {
+    const btn = document.getElementById('btnSaveMap');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan...';
+
+    const newMap = {};
+    document.querySelectorAll('.gdrive-map-row').forEach(row => {
+      const courseId = row.dataset.courseId;
+      const courseName = row.dataset.courseName || '';
+      const selectEl = row.querySelector('.gdrive-folder-select');
+      const manualRaw = row.querySelector('.gdrive-folder-manual').value.trim();
+      const folderId = extractFolderIdClient(manualRaw || selectEl.value);
+      if (!courseId || !folderId) return;
+
+      const selectedOpt = Array.from(selectEl.options).find(o => o.value === folderId);
+      const folderName = selectedOpt ? (selectedOpt.dataset.folderName || selectedOpt.textContent.trim()) : '';
+      newMap[courseId] = { folderId, folderName, courseName };
+    });
+
+    try {
+      const res = await fetch('/api/ai/integrations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gdriveCourseMap: newMap })
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || 'Gagal menyimpan mapping matkul');
+      gdriveMappingState.courseMap = newMap;
+      updateMappedCounter();
+      alert('Mapping folder Google Drive berhasil disimpan!');
+    } catch (err) {
+      alert('Gagal: ' + err.message);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    renderMappingTable();
+    loadGdriveMappingOptions(false);
+  });
 </script>
 
 <%- include('layout/footer') %>

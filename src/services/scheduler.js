@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import jadwalService from './jadwalService.js';
 import messageService from './messageService.js';
 import * as integrationService from './integrationService.js';
+import * as gdriveService from './gdriveService.js';
 import { sendGroupNotification, sendGroupDocument, botState } from '../bot/baileys.js';
 import { recordSentLmsDoc } from '../bot/commandHandler.js';
 import { formatTime, formatDateIndo } from '../utils/formatter.js';
@@ -191,6 +192,9 @@ export function startScheduler() {
             const maxMb = Number(await messageService.getSetting('lms_max_file_mb', '25')) || 25;
             const maxBytes = maxMb * 1024 * 1024;
             const cookie = await messageService.getSetting('lms_session_cookie', '');
+            const gdriveCfg = await gdriveService.getGdriveConfig(messageService);
+            const driveReady = gdriveCfg.enabled && gdriveCfg.connected;
+            const driveMaxBytes = gdriveCfg.maxFileMb * 1024 * 1024;
 
             for (const item of scanRes.newItems.slice(0, 8)) {
               const typeLabel = item.itemType === 'assign'
@@ -198,36 +202,70 @@ export function startScheduler() {
                 : (item.itemType === 'url' ? 'Link Eksternal Baru' : 'Materi Baru');
 
               if (item.itemType === 'resource' || item.itemType === 'folder_file' || item.itemType === 'assign') {
+                const canUploadToDrive = driveReady && Boolean(gdriveService.resolveMappedCourseFolder(gdriveCfg.courseMap, item));
+                const effectiveMaxBytes = canUploadToDrive ? Math.max(maxBytes, driveMaxBytes) : maxBytes;
+                const activeLimitMb = canUploadToDrive ? Math.max(maxMb, gdriveCfg.maxFileMb) : maxMb;
+
                 try {
-                  const dl = await integrationService.downloadMoodleFile(item.url, cookie, maxBytes);
+                  const dl = await integrationService.downloadMoodleFile(item.url, cookie, effectiveMaxBytes);
                   if (!dl.tooLarge && !dl.isHtmlPage && dl.buffer) {
+                    let driveUrl = '';
+                    if (canUploadToDrive) {
+                      try {
+                        const upRes = await gdriveService.uploadLmsMaterialToDrive(messageService, {
+                          item,
+                          fileName: dl.fileName,
+                          mimetype: dl.mimetype,
+                          buffer: dl.buffer
+                        });
+                        if (upRes.uploaded && upRes.webViewLink) {
+                          driveUrl = upRes.webViewLink;
+                          console.log(`[SCHEDULER] Upload Google Drive berhasil: '${dl.fileName}' -> ${upRes.folderPath}`);
+                        }
+                      } catch (gdErr) {
+                        console.error(`[SCHEDULER] Gagal upload '${dl.fileName}' ke Google Drive:`, gdErr.message);
+                      }
+                    }
+
                     const assignLinkLine = item.itemType === 'assign' ? `\nLink Pengumpulan: ${item.url}` : '';
-                    const caption = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nFile: ${dl.fileName}${assignLinkLine}\n\n_Reply file ini jika ada materi yang ingin ditanyakan ke AI._`;
-                    const sentDoc = await sendGroupDocument(targetGroupJid, dl.buffer, {
-                      fileName: dl.fileName,
-                      mimetype: dl.mimetype,
-                      caption
-                    });
-                    const extracted = integrationService.extractDocumentForAi({
-                      buffer: dl.buffer,
-                      fileName: dl.fileName,
-                      mimetype: dl.mimetype
-                    });
-                    recordSentLmsDoc(sentDoc?.key?.id, {
-                      courseId: item.courseId || '',
-                      title: item.title,
-                      courseName: item.courseName,
-                      fileName: dl.fileName,
-                      url: item.url,
-                      extracted
-                    });
-                    await integrationService.markLmsItemSeen(item, 1);
-                    console.log(`[SCHEDULER] Mengirim file materi '${dl.fileName}' ke grup: ${targetGroupJid}`);
+                    const driveLinkLine = driveUrl ? `\nGoogle Drive: ${driveUrl}` : '';
+
+                    if (dl.sizeBytes <= maxBytes) {
+                      const caption = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nFile: ${dl.fileName}${assignLinkLine}${driveLinkLine}\n\n_Reply file ini jika ada materi yang ingin ditanyakan ke AI._`;
+                      const sentDoc = await sendGroupDocument(targetGroupJid, dl.buffer, {
+                        fileName: dl.fileName,
+                        mimetype: dl.mimetype,
+                        caption
+                      });
+                      const extracted = integrationService.extractDocumentForAi({
+                        buffer: dl.buffer,
+                        fileName: dl.fileName,
+                        mimetype: dl.mimetype
+                      });
+                      recordSentLmsDoc(sentDoc?.key?.id, {
+                        courseId: item.courseId || '',
+                        title: item.title,
+                        courseName: item.courseName,
+                        fileName: dl.fileName,
+                        url: item.url,
+                        driveUrl,
+                        extracted
+                      });
+                      await integrationService.markLmsItemSeen(item, 1, driveUrl || null);
+                      console.log(`[SCHEDULER] Mengirim file materi '${dl.fileName}' ke grup: ${targetGroupJid}`);
+                      continue;
+                    }
+
+                    const sizeMbStr = (dl.sizeBytes / (1024 * 1024)).toFixed(1);
+                    const msgLarge = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nFile: ${dl.fileName} (${sizeMbStr} MB — melebihi batas dokumen WA ${maxMb} MB)${assignLinkLine}${driveLinkLine}\nLink LMS: ${dl.finalUrl || item.url}`;
+                    await sendGroupNotification(targetGroupJid, msgLarge, false);
+                    await integrationService.markLmsItemSeen(item, 1, driveUrl || null);
+                    console.log(`[SCHEDULER] File '${dl.fileName}' (${sizeMbStr} MB) > batas WA, link Drive dikirim ke grup.`);
                     continue;
                   }
 
                   const reasonLine = dl.tooLarge
-                    ? `\nUkuran file melebihi batas ${maxMb} MB (${(dl.sizeBytes / (1024 * 1024)).toFixed(1)} MB).`
+                    ? `\nUkuran file melebihi batas ${activeLimitMb} MB (${(dl.sizeBytes / (1024 * 1024)).toFixed(1)} MB).`
                     : (item.itemType === 'assign' ? '' : '\nBuka langsung di LMS untuk melihat konten.');
                   const msg = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}${reasonLine}\nLink: ${dl.finalUrl || item.url}`;
                   await sendGroupNotification(targetGroupJid, msg, false);

@@ -2,6 +2,7 @@ import tls from 'node:tls';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { query } from '../../config/database.js';
+import { getGdriveStatusForUi } from './gdriveService.js';
 
 function getEncKey() {
   const secret = process.env.SESSION_SECRET || process.env.APP_KEY || 'chika-bot-unikom-secret-v1';
@@ -479,6 +480,8 @@ export async function getIntegrationStatus(messageService) {
     ? 'web_session'
     : (lmsToken ? 'token' : (lmsIcs ? 'ics' : null));
 
+  const gdrive = await getGdriveStatusForUi(messageService);
+
   return {
     lms: {
       connected: Boolean(lmsSessionCookie || lmsWebUserEnc || lmsToken || lmsIcs),
@@ -497,7 +500,8 @@ export async function getIntegrationStatus(messageService) {
       connected: Boolean(gmailUser && gmailPass),
       user: gmailUser || '',
       keywords: gmailKeywords || 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai'
-    }
+    },
+    gdrive
   };
 }
 
@@ -829,10 +833,13 @@ export async function scanLmsMaterials(messageService) {
   };
 }
 
-export async function markLmsItemSeen(item, sentToGroup = 1) {
+export async function markLmsItemSeen(item, sentToGroup = 1, driveFileUrl = null) {
   await query(
-    `INSERT IGNORE INTO lms_seen_items (course_id, course_name, module_id, item_key, item_type, title, url, section_name, sent_to_group)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO lms_seen_items (course_id, course_name, module_id, item_key, item_type, title, url, section_name, drive_file_url, sent_to_group)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       sent_to_group = VALUES(sent_to_group),
+       drive_file_url = COALESCE(VALUES(drive_file_url), drive_file_url)`,
     [
       item.courseId,
       String(item.courseName || '').slice(0, 200),
@@ -842,9 +849,55 @@ export async function markLmsItemSeen(item, sentToGroup = 1) {
       String(item.title || '').slice(0, 255),
       item.url || null,
       String(item.sectionName || 'Umum').slice(0, 200),
+      driveFileUrl || null,
       sentToGroup ? 1 : 0
     ]
   );
+}
+
+export async function listLmsCoursesForMapping(messageService, { refreshLive = false } = {}) {
+  const courseMap = new Map();
+
+  try {
+    const rows = await query(
+      `SELECT course_id, MAX(course_name) AS course_name
+       FROM lms_seen_items
+       WHERE course_id IS NOT NULL AND course_id != ''
+       GROUP BY course_id
+       ORDER BY course_name ASC`
+    );
+    for (const r of rows || []) {
+      courseMap.set(String(r.course_id), {
+        courseId: String(r.course_id),
+        courseName: String(r.course_name || `Course ${r.course_id}`)
+      });
+    }
+  } catch (_) {}
+
+  if (refreshLive || courseMap.size === 0) {
+    const hasWeb = Boolean(
+      (await messageService.getSetting('lms_session_cookie', '')) ||
+      (await messageService.getSetting('lms_web_username_enc', ''))
+    );
+    if (hasWeb) {
+      try {
+        const session = await ensureValidMoodleSession(messageService);
+        const liveCourses = await fetchEnrolledCourses(session);
+        for (const c of liveCourses || []) {
+          if (c?.id) {
+            courseMap.set(String(c.id), {
+              courseId: String(c.id),
+              courseName: String(c.name || `Course ${c.id}`)
+            });
+          }
+        }
+      } catch (err) {
+        if (refreshLive) throw err;
+      }
+    }
+  }
+
+  return Array.from(courseMap.values()).sort((a, b) => a.courseName.localeCompare(b.courseName, 'id'));
 }
 
 export async function downloadMoodleFile(fileUrl, cookie, maxBytes = 25 * 1024 * 1024) {
@@ -1222,6 +1275,7 @@ export default {
   parseCourseActivities,
   scanLmsMaterials,
   markLmsItemSeen,
+  listLmsCoursesForMapping,
   downloadMoodleFile,
   extractPptxText,
   extractDocxText,

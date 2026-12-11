@@ -110,6 +110,7 @@ async function ensureSchemaMigrations() {
         title VARCHAR(255) NOT NULL,
         url TEXT NULL,
         section_name VARCHAR(200) NULL,
+        drive_file_url TEXT NULL,
         sent_to_group TINYINT(1) NOT NULL DEFAULT 0,
         first_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         UNIQUE KEY uniq_lms_item (item_key),
@@ -120,6 +121,10 @@ async function ensureSchemaMigrations() {
 
     try {
       await query('ALTER TABLE lms_seen_items ADD COLUMN section_name VARCHAR(200) NULL AFTER url');
+    } catch (_) {}
+
+    try {
+      await query('ALTER TABLE lms_seen_items ADD COLUMN drive_file_url TEXT NULL AFTER section_name');
     } catch (_) {}
 
     await query(`
