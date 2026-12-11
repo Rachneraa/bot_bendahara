@@ -2,6 +2,7 @@ import { query } from '../../config/database.js';
 import { encryptSecret, decryptSecret } from './integrationService.js';
 
 export const DEFAULT_GDRIVE_ROOT_FOLDER_ID = '1E1HGfMeJw460tEQyY01cPgGzQD5mrYja';
+export const CHIKA_CLASS_DRIVE_URL = 'https://drive.google.com/drive/folders/1E1HGfMeJw460tEQyY01cPgGzQD5mrYja';
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
@@ -600,6 +601,70 @@ export async function disconnectGdrive(messageService) {
   ]);
 }
 
+/**
+ * Format pesan WhatsApp notifikasi materi/tugas LMS baru gaya Chika.
+ */
+export function buildLmsWhatsappMessage({
+  item,
+  fileName = '',
+  driveUrl = '',
+  lmsUrl = '',
+  sizeBytes = 0,
+  maxWaMb = 25,
+  tooLargeForWa = false,
+  tooLargeOverall = false,
+  activeLimitMb = 100,
+  includeAiReplyHint = false,
+  isTest = false,
+  note = ''
+}) {
+  const type = String(item?.itemType || 'resource').toLowerCase();
+  let headline = '*GUYSS ADA MATERI BARU NIHH* jangan lupa dii baca yaa,';
+  if (type === 'assign') {
+    headline = '*GUYSS ADA TUGAS BARU NIHH* jangan lupa dicek & dikerjain yaa,';
+  } else if (type === 'url') {
+    headline = '*GUYSS ADA LINK BARU NIHH* jangan lupa dicek yaa,';
+  }
+
+  const lines = [];
+  if (isTest) {
+    lines.push('*[UJI COBA]*');
+  }
+  lines.push(headline, '');
+  lines.push(`Matkul: *${item?.courseName || '-'}*`);
+  lines.push(`Judul: ${item?.title || '-'}`);
+  if (fileName) {
+    lines.push(`File: ${fileName}`);
+  }
+  if (tooLargeForWa && sizeBytes > 0) {
+    lines.push(`Ukuran: ${(sizeBytes / (1024 * 1024)).toFixed(1)} MB (melebihi batas dokumen WA ${maxWaMb} MB)`);
+  } else if (tooLargeOverall && sizeBytes > 0) {
+    lines.push(`Ukuran: ${(sizeBytes / (1024 * 1024)).toFixed(1)} MB (melebihi batas ${activeLimitMb} MB)`);
+  }
+  if (note) {
+    lines.push(note);
+  }
+  if (type === 'assign' && (lmsUrl || item?.url)) {
+    lines.push(`Link Pengumpulan LMS: ${lmsUrl || item.url}`);
+  }
+
+  const shortcutLink = driveUrl || lmsUrl || item?.url || '';
+  if (driveUrl) {
+    lines.push('', 'kalian kalau males buka lms, ini shortcut aku udah add kee gdrive kelas:', '', driveUrl);
+  } else if (shortcutLink) {
+    lines.push('', 'ini link langsung di LMS yaa:', '', shortcutLink);
+  }
+
+  lines.push('', 'akuu udah naruh semuanyaa disini :', CHIKA_CLASS_DRIVE_URL);
+
+  if (includeAiReplyHint) {
+    lines.push('', '_Reply file ini kalau mau tanya ke AI._');
+  }
+  lines.push('', '-chika');
+
+  return lines.join('\n');
+}
+
 export default {
   DEFAULT_GDRIVE_ROOT_FOLDER_ID,
   extractDriveFolderId,
@@ -619,5 +684,6 @@ export default {
   uploadLmsMaterialToDrive,
   saveGdriveSettings,
   disconnectGdrive,
-  invalidateGdriveTokenCache
+  invalidateGdriveTokenCache,
+  buildLmsWhatsappMessage
 };

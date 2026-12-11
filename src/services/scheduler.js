@@ -197,10 +197,6 @@ export function startScheduler() {
             const driveMaxBytes = gdriveCfg.maxFileMb * 1024 * 1024;
 
             for (const item of scanRes.newItems.slice(0, 8)) {
-              const typeLabel = item.itemType === 'assign'
-                ? 'Tugas Baru'
-                : (item.itemType === 'url' ? 'Link Eksternal Baru' : 'Materi Baru');
-
               if (item.itemType === 'resource' || item.itemType === 'folder_file' || item.itemType === 'assign') {
                 const canUploadToDrive = driveReady && Boolean(gdriveService.resolveMappedCourseFolder(gdriveCfg.courseMap, item));
                 const effectiveMaxBytes = canUploadToDrive ? Math.max(maxBytes, driveMaxBytes) : maxBytes;
@@ -227,11 +223,14 @@ export function startScheduler() {
                       }
                     }
 
-                    const assignLinkLine = item.itemType === 'assign' ? `\nLink Pengumpulan: ${item.url}` : '';
-                    const driveLinkLine = driveUrl ? `\nGoogle Drive: ${driveUrl}` : '';
-
                     if (dl.sizeBytes <= maxBytes) {
-                      const caption = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nFile: ${dl.fileName}${assignLinkLine}${driveLinkLine}\n\n_Reply file ini jika ada materi yang ingin ditanyakan ke AI._`;
+                      const caption = gdriveService.buildLmsWhatsappMessage({
+                        item,
+                        fileName: dl.fileName,
+                        driveUrl,
+                        lmsUrl: dl.finalUrl || item.url,
+                        includeAiReplyHint: true
+                      });
                       const sentDoc = await sendGroupDocument(targetGroupJid, dl.buffer, {
                         fileName: dl.fileName,
                         mimetype: dl.mimetype,
@@ -256,28 +255,48 @@ export function startScheduler() {
                       continue;
                     }
 
-                    const sizeMbStr = (dl.sizeBytes / (1024 * 1024)).toFixed(1);
-                    const msgLarge = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nFile: ${dl.fileName} (${sizeMbStr} MB — melebihi batas dokumen WA ${maxMb} MB)${assignLinkLine}${driveLinkLine}\nLink LMS: ${dl.finalUrl || item.url}`;
+                    const msgLarge = gdriveService.buildLmsWhatsappMessage({
+                      item,
+                      fileName: dl.fileName,
+                      driveUrl,
+                      lmsUrl: dl.finalUrl || item.url,
+                      sizeBytes: dl.sizeBytes,
+                      maxWaMb: maxMb,
+                      tooLargeForWa: true
+                    });
                     await sendGroupNotification(targetGroupJid, msgLarge, false);
                     await integrationService.markLmsItemSeen(item, 1, driveUrl || null);
-                    console.log(`[SCHEDULER] File '${dl.fileName}' (${sizeMbStr} MB) > batas WA, link Drive dikirim ke grup.`);
+                    console.log(`[SCHEDULER] File '${dl.fileName}' (${(dl.sizeBytes / (1024 * 1024)).toFixed(1)} MB) > batas WA, link Drive dikirim ke grup.`);
                     continue;
                   }
 
-                  const reasonLine = dl.tooLarge
-                    ? `\nUkuran file melebihi batas ${activeLimitMb} MB (${(dl.sizeBytes / (1024 * 1024)).toFixed(1)} MB).`
-                    : (item.itemType === 'assign' ? '' : '\nBuka langsung di LMS untuk melihat konten.');
-                  const msg = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}${reasonLine}\nLink: ${dl.finalUrl || item.url}`;
+                  const note = (!dl.tooLarge && item.itemType !== 'assign')
+                    ? 'Buka langsung di LMS untuk melihat konten.'
+                    : '';
+                  const msg = gdriveService.buildLmsWhatsappMessage({
+                    item,
+                    lmsUrl: dl.finalUrl || item.url,
+                    sizeBytes: dl.sizeBytes || 0,
+                    tooLargeOverall: Boolean(dl.tooLarge),
+                    activeLimitMb,
+                    note
+                  });
                   await sendGroupNotification(targetGroupJid, msg, false);
                   await integrationService.markLmsItemSeen(item, 1);
                 } catch (dlErr) {
                   console.error(`[SCHEDULER] Gagal unduh/kirim file LMS '${item.title}':`, dlErr.message);
-                  const msg = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nLink: ${item.url}`;
+                  const msg = gdriveService.buildLmsWhatsappMessage({
+                    item,
+                    lmsUrl: item.url
+                  });
                   await sendGroupNotification(targetGroupJid, msg, false);
                   await integrationService.markLmsItemSeen(item, 1);
                 }
               } else {
-                const msg = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nLink: ${item.url}`;
+                const msg = gdriveService.buildLmsWhatsappMessage({
+                  item,
+                  lmsUrl: item.url
+                });
                 await sendGroupNotification(targetGroupJid, msg, false);
                 await integrationService.markLmsItemSeen(item, 1);
               }
@@ -289,7 +308,7 @@ export function startScheduler() {
             const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
             const alerted = await jadwalService.isReminderSent(0, 'lms_reauth_alert', todayStr);
             if (!alerted) {
-              await sendGroupNotification(adminJid, `*PERINGATAN INTEGRASI LMS*\nSesi LMS UNIKOM gagal diperbarui: ${scanErr.message}\nSilakan periksa di menu AI -> Integrasi LMS & Gmail.`, false);
+              await sendGroupNotification(adminJid, `*PERINGATAN INTEGRASI LMS*\nSesi LMS UNIKOM gagal diperbarui: ${scanErr.message}\nSilakan periksa di menu Integrasi pada dashboard.`, false);
               await jadwalService.markReminderSent(0, 'lms_reauth_alert', todayStr);
             }
           }

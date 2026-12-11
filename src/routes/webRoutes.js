@@ -2249,20 +2249,32 @@ router.post('/api/ai/gdrive/test-upload', requireAuth, async (req, res) => {
     }
 
     const driveTargetUrl = upRes.folderUrl || upRes.webViewLink;
-    const typeLabel = pickedItem.itemType === 'assign' ? 'Tugas' : 'Materi';
-    const driveLine = `\nGoogle Drive: ${driveTargetUrl}`;
-    const folderLine = `\nFolder Drive: ${upRes.folderPath}`;
 
     if (dl.sizeBytes <= maxWaBytes) {
-      const caption = `*[UJI COBA] ${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${pickedItem.courseName}*\nPertemuan: ${pickedItem.sectionName}\nJudul: ${pickedItem.title}\nFile: ${dl.fileName}${driveLine}${folderLine}`;
+      const caption = gdriveService.buildLmsWhatsappMessage({
+        item: pickedItem,
+        fileName: dl.fileName,
+        driveUrl: driveTargetUrl,
+        lmsUrl: dl.finalUrl || pickedItem.url,
+        includeAiReplyHint: true,
+        isTest: true
+      });
       await sendGroupDocument(testGroupJid, dl.buffer, {
         fileName: dl.fileName,
         mimetype: dl.mimetype,
         caption
       });
     } else {
-      const sizeMbStr = (dl.sizeBytes / (1024 * 1024)).toFixed(1);
-      const msgLarge = `*[UJI COBA] ${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${pickedItem.courseName}*\nPertemuan: ${pickedItem.sectionName}\nJudul: ${pickedItem.title}\nFile: ${dl.fileName} (${sizeMbStr} MB — melebihi batas WA ${maxWaMb} MB)${driveLine}${folderLine}`;
+      const msgLarge = gdriveService.buildLmsWhatsappMessage({
+        item: pickedItem,
+        fileName: dl.fileName,
+        driveUrl: driveTargetUrl,
+        lmsUrl: dl.finalUrl || pickedItem.url,
+        sizeBytes: dl.sizeBytes,
+        maxWaMb,
+        tooLargeForWa: true,
+        isTest: true
+      });
       await sendGroupNotification(testGroupJid, msgLarge, false);
     }
 
