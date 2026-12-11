@@ -13,7 +13,7 @@ import formatter from '../utils/formatter.js';
 import fs from 'fs';
 import path from 'path';
 import { exec } from 'child_process';
-import { botState, requestPairingCodeManual, resetAuthSession, sendGroupNotification, initBaileys, forceReconnect, isSocketOpen, recentMessageLogs, AUTH_DIR } from '../bot/baileys.js';
+import { botState, requestPairingCodeManual, resetAuthSession, sendGroupNotification, sendGroupDocument, initBaileys, forceReconnect, isSocketOpen, recentMessageLogs, AUTH_DIR } from '../bot/baileys.js';
 
 const router = express.Router();
 
@@ -2126,6 +2126,139 @@ router.post('/api/ai/integrations/test', requireAuth, async (req, res) => {
     }
 
     res.status(400).json({ success: false, message: 'Target tes tidak dikenal.' });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/ai/gdrive/test-upload', requireAuth, async (req, res) => {
+  try {
+    const testGroupJid = String(await messageService.getSetting('test_group_jid', '')).trim();
+    if (!testGroupJid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Grup Tes (test_group_jid) belum diatur. Silakan isi ID Grup Tes di menu Pengaturan / Dashboard terlebih dahulu.'
+      });
+    }
+
+    if (!isSocketOpen()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Bot WhatsApp sedang tidak terhubung.'
+      });
+    }
+
+    const cfg = await gdriveService.getGdriveConfig(messageService);
+    if (!cfg.connected) {
+      return res.status(400).json({ success: false, message: 'Google Drive belum dihubungkan via OAuth.' });
+    }
+
+    const mappedCourseIds = Object.keys(cfg.courseMap || {}).filter(cid => {
+      const entry = cfg.courseMap[cid];
+      return Boolean(gdriveService.extractDriveFolderId(typeof entry === 'string' ? entry : entry?.folderId));
+    });
+    if (mappedCourseIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Belum ada mata kuliah LMS yang di-mapping ke folder Google Drive. Simpan mapping matkul terlebih dahulu.'
+      });
+    }
+
+    const placeholders = mappedCourseIds.map(() => '?').join(', ');
+    const rows = await query(
+      `SELECT course_id, course_name, module_id, item_key, item_type, title, url, section_name
+       FROM lms_seen_items
+       WHERE course_id IN (${placeholders})
+         AND item_type IN ('resource', 'folder_file', 'assign')
+         AND url IS NOT NULL AND url != ''
+       ORDER BY id DESC
+       LIMIT 15`,
+      mappedCourseIds
+    );
+
+    if (!rows || rows.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Belum ada item file materi/tugas di database untuk matkul yang sudah di-mapping.'
+      });
+    }
+
+    const session = await integrationService.ensureValidMoodleSession(messageService);
+    const maxWaMb = Number(await messageService.getSetting('lms_max_file_mb', '25')) || 25;
+    const maxWaBytes = maxWaMb * 1024 * 1024;
+    const maxDriveBytes = cfg.maxFileMb * 1024 * 1024;
+
+    let pickedItem = null;
+    let dl = null;
+    for (const row of rows) {
+      const candidate = {
+        courseId: String(row.course_id),
+        courseName: String(row.course_name || ''),
+        moduleId: row.module_id ? String(row.module_id) : '',
+        itemKey: String(row.item_key || ''),
+        itemType: String(row.item_type || 'resource'),
+        title: String(row.title || 'Materi'),
+        url: String(row.url || ''),
+        sectionName: String(row.section_name || 'Umum')
+      };
+      try {
+        const resDl = await integrationService.downloadMoodleFile(candidate.url, session.cookie, Math.max(maxWaBytes, maxDriveBytes));
+        if (!resDl.tooLarge && !resDl.isHtmlPage && resDl.buffer) {
+          pickedItem = candidate;
+          dl = resDl;
+          break;
+        }
+      } catch (_) {}
+    }
+
+    if (!pickedItem || !dl) {
+      return res.status(400).json({
+        success: false,
+        message: 'Tidak ditemukan file yang bisa diunduh dari 15 item terbaru matkul yang di-mapping (mungkin berupa halaman HTML tanpa lampiran).'
+      });
+    }
+
+    const upRes = await gdriveService.uploadLmsMaterialToDrive(messageService, {
+      item: pickedItem,
+      fileName: dl.fileName,
+      mimetype: dl.mimetype,
+      buffer: dl.buffer
+    });
+
+    if (!upRes.uploaded || !upRes.webViewLink) {
+      return res.status(400).json({
+        success: false,
+        message: `Upload Google Drive gagal (${upRes.reason || 'unknown'}).`
+      });
+    }
+
+    const typeLabel = pickedItem.itemType === 'assign' ? 'Tugas' : 'Materi';
+    const driveLine = `\nGoogle Drive: ${upRes.webViewLink}`;
+    const folderLine = `\nFolder Drive: ${upRes.folderPath}`;
+
+    if (dl.sizeBytes <= maxWaBytes) {
+      const caption = `*[UJI COBA] ${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${pickedItem.courseName}*\nPertemuan: ${pickedItem.sectionName}\nJudul: ${pickedItem.title}\nFile: ${dl.fileName}${driveLine}${folderLine}`;
+      await sendGroupDocument(testGroupJid, dl.buffer, {
+        fileName: dl.fileName,
+        mimetype: dl.mimetype,
+        caption
+      });
+    } else {
+      const sizeMbStr = (dl.sizeBytes / (1024 * 1024)).toFixed(1);
+      const msgLarge = `*[UJI COBA] ${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${pickedItem.courseName}*\nPertemuan: ${pickedItem.sectionName}\nJudul: ${pickedItem.title}\nFile: ${dl.fileName} (${sizeMbStr} MB — melebihi batas WA ${maxWaMb} MB)${driveLine}${folderLine}`;
+      await sendGroupNotification(testGroupJid, msgLarge, false);
+    }
+
+    res.json({
+      success: true,
+      fileName: dl.fileName,
+      courseName: pickedItem.courseName,
+      sectionName: pickedItem.sectionName,
+      folderPath: upRes.folderPath,
+      driveUrl: upRes.webViewLink,
+      testGroupJid,
+      message: `Uji coba berhasil! File "${dl.fileName}" (${pickedItem.courseName} / ${pickedItem.sectionName}) di-upload ke Drive (${upRes.folderPath}) dan dikirim ke Grup Tes (${testGroupJid}).`
+    });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }

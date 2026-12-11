@@ -219,6 +219,9 @@
       <button type="button" onclick="testIntegration('gdrive')" class="btn btn-secondary btn-sm" id="btnTestGdrive">
         <svg class="ic"><use href="#ic-refresh"/></svg> Tes Koneksi Drive
       </button>
+      <button type="button" onclick="testGdriveUploadToTestGroup()" class="btn btn-secondary btn-sm" id="btnTestUploadGdrive" style="border-color: rgba(52, 211, 153, 0.45); color: #34d399;">
+        <svg class="ic"><use href="#ic-send"/></svg> Uji Coba ke Grup Tes
+      </button>
       <% if (gd.connected) { %>
         <button type="button" onclick="disconnectIntegration('disconnect_gdrive')" class="btn btn-secondary btn-sm" style="color: #f87171;">
           Putus Drive
@@ -459,6 +462,32 @@
         html += '</ul>';
       }
       outEl.innerHTML = html;
+    } catch (err) {
+      outEl.innerHTML = '<div style="color: #f87171; font-size: 0.85rem;">Gagal: ' + escapeHtml(err.message) + '</div>';
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  async function testGdriveUploadToTestGroup() {
+    if (!confirm('Kirim 1 file materi LMS terbaru (yang sudah di-mapping) ke Google Drive & Grup Tes WhatsApp?')) return;
+    const outEl = document.getElementById('gdriveTestResult');
+    const btn = document.getElementById('btnTestUploadGdrive');
+    const orig = btn.innerHTML;
+    outEl.style.display = 'block';
+    outEl.innerHTML = '<span class="text-muted text-sm">Mengunduh 1 file LMS, mengupload ke Google Drive, dan mengirim ke Grup Tes...</span>';
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/ai/gdrive/test-upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || 'Uji coba gagal');
+      outEl.innerHTML =
+        '<div style="color: #34d399; font-weight: 600; font-size: 0.85rem; margin-bottom: 6px;">' + escapeHtml(data.message) + '</div>' +
+        '<div class="text-sm text-muted">Link Drive: <a href="' + escapeHtml(data.driveUrl) + '" target="_blank" rel="noopener" style="color: #a78bfa;">' + escapeHtml(data.driveUrl) + '</a></div>';
     } catch (err) {
       outEl.innerHTML = '<div style="color: #f87171; font-size: 0.85rem;">Gagal: ' + escapeHtml(err.message) + '</div>';
     } finally {
