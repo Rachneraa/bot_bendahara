@@ -140,39 +140,8 @@ export function startScheduler() {
 
       const dedupDate = '2000-01-01';
 
-      // 1. Cek LMS UNIKOM -> kirim ke grup utama (tanpa mentionAll)
+      // 1. Agenda tugas / kuis / UTS dari kalender LMS (.ics / token) tidak diberitahukan ke grup WA
       const targetGroupJid = await messageService.getSetting('target_group_jid');
-      if (targetGroupJid) {
-        try {
-          const lmsRes = await integrationService.fetchUpcomingLmsEvents(messageService);
-          if (lmsRes.connected && lmsRes.events.length > 0) {
-            const newEvents = [];
-            for (const ev of lmsRes.events.slice(0, 10)) {
-              const key = `lms_${String(ev.id || ev.title).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 44)}`;
-              if (!key || key === 'lms_') continue;
-              const sent = await jadwalService.isReminderSent(0, key, dedupDate);
-              if (!sent) {
-                newEvents.push({ ev, key });
-              }
-            }
-
-            if (newEvents.length > 0) {
-              const lines = newEvents.map(({ ev }) => {
-                const due = ev.dueDate ? formatDateIndo(new Date(ev.dueDate)) : '-';
-                return `- *${ev.title}*\n  Matkul: ${ev.course || '-'}\n  Tenggat: ${due}${ev.url ? `\n  Link: ${ev.url}` : ''}`;
-              });
-              const msg = `*INFO TUGAS / AGENDA LMS UNIKOM*\n\n${lines.join('\n\n')}`;
-              await sendGroupNotification(targetGroupJid, msg, false);
-              for (const { key } of newEvents) {
-                await jadwalService.markReminderSent(0, key, dedupDate);
-              }
-              console.log(`[SCHEDULER] Mengirim ${newEvents.length} info LMS baru ke grup: ${targetGroupJid}`);
-            }
-          }
-        } catch (lmsErr) {
-          console.error('[SCHEDULER] Gagal cek LMS UNIKOM:', lmsErr.message);
-        }
-      }
 
       // 1b. Pantau Materi Baru LMS UNIKOM (Web Session) -> download & teruskan ke grup utama
       const rawAdmins = (await messageService.getSetting('admin_numbers', '')) || process.env.ADMIN_NUMBERS || '';
@@ -197,7 +166,34 @@ export function startScheduler() {
             const driveMaxBytes = gdriveCfg.maxFileMb * 1024 * 1024;
 
             for (const item of scanRes.newItems.slice(0, 8)) {
-              if (item.itemType === 'resource' || item.itemType === 'folder_file' || item.itemType === 'assign') {
+              if (item.itemType === 'assign') {
+                // Tugas (assign) tidak diberitahukan ke grup WA; lampiran tetap di-arsipkan diam-diam ke Drive (TUGAS/Pertemuan ...)
+                let driveUrl = '';
+                const canUploadToDrive = driveReady && Boolean(gdriveService.resolveMappedCourseFolder(gdriveCfg.courseMap, item));
+                if (canUploadToDrive) {
+                  try {
+                    const dlAssign = await integrationService.downloadMoodleFile(item.url, cookie, Math.max(maxBytes, driveMaxBytes));
+                    if (!dlAssign.tooLarge && !dlAssign.isHtmlPage && dlAssign.buffer) {
+                      const upRes = await gdriveService.uploadLmsMaterialToDrive(messageService, {
+                        item,
+                        fileName: dlAssign.fileName,
+                        mimetype: dlAssign.mimetype,
+                        buffer: dlAssign.buffer
+                      });
+                      if (upRes.uploaded && (upRes.folderUrl || upRes.webViewLink)) {
+                        driveUrl = upRes.folderUrl || upRes.webViewLink;
+                        console.log(`[SCHEDULER] Lampiran tugas '${dlAssign.fileName}' diarsipkan diam-diam ke Drive -> ${upRes.folderPath}`);
+                      }
+                    }
+                  } catch (assignErr) {
+                    console.warn(`[SCHEDULER] Skip arsip lampiran tugas '${item.title}':`, assignErr.message);
+                  }
+                }
+                await integrationService.markLmsItemSeen(item, 0, driveUrl || null);
+                continue;
+              }
+
+              if (item.itemType === 'resource' || item.itemType === 'folder_file') {
                 const canUploadToDrive = driveReady && Boolean(gdriveService.resolveMappedCourseFolder(gdriveCfg.courseMap, item));
                 const effectiveMaxBytes = canUploadToDrive ? Math.max(maxBytes, driveMaxBytes) : maxBytes;
                 const activeLimitMb = canUploadToDrive ? Math.max(maxMb, gdriveCfg.maxFileMb) : maxMb;

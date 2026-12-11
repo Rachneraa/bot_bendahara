@@ -110,7 +110,7 @@
     </div>
 
     <div class="integ-info-box is-purple">
-      NIM & Password dienkripsi <strong>AES-256-GCM</strong> agar sesi Moodle tetap hidup saat dipindai setiap 30 menit. Materi & tugas baru (`&lt;= <%= lms.maxFileMb || 25 %> MB`) dikirim langsung ke <strong>Grup Utama Kelas</strong> dan dapat ditanyakan ke AI dengan me-reply dokumennya.
+      NIM & Password dienkripsi <strong>AES-256-GCM</strong> agar sesi Moodle tetap hidup saat dipindai setiap 30 menit. Materi & link baru (`&lt;= <%= lms.maxFileMb || 25 %> MB`) dikirim ke <strong>Grup Utama Kelas</strong>. Tugas (<code>assign</code>) serta agenda kuis/UTS kalender (<code>.ics</code>) tidak diberitahukan ke grup (lampiran tugas tetap diarsipkan diam-diam ke folder <code>TUGAS</code> Drive).
     </div>
 
     <% if (lms.trackedCount > 0) { %>
