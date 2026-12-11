@@ -197,11 +197,12 @@ export function startScheduler() {
                 ? 'Tugas Baru'
                 : (item.itemType === 'url' ? 'Link Eksternal Baru' : 'Materi Baru');
 
-              if (item.itemType === 'resource' || item.itemType === 'folder_file') {
+              if (item.itemType === 'resource' || item.itemType === 'folder_file' || item.itemType === 'assign') {
                 try {
                   const dl = await integrationService.downloadMoodleFile(item.url, cookie, maxBytes);
                   if (!dl.tooLarge && !dl.isHtmlPage && dl.buffer) {
-                    const caption = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nFile: ${dl.fileName}\n\n_Reply file ini jika ada materi yang ingin ditanyakan ke AI._`;
+                    const assignLinkLine = item.itemType === 'assign' ? `\nLink Pengumpulan: ${item.url}` : '';
+                    const caption = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nFile: ${dl.fileName}${assignLinkLine}\n\n_Reply file ini jika ada materi yang ingin ditanyakan ke AI._`;
                     const sentDoc = await sendGroupDocument(targetGroupJid, dl.buffer, {
                       fileName: dl.fileName,
                       mimetype: dl.mimetype,
@@ -225,13 +226,14 @@ export function startScheduler() {
                     continue;
                   }
 
-                  const reason = dl.tooLarge
-                    ? `Ukuran file melebihi batas ${maxMb} MB (${(dl.sizeBytes / (1024 * 1024)).toFixed(1)} MB).`
-                    : 'Buka langsung di LMS untuk melihat konten.';
-                  const msg = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\n${reason}\nLink: ${dl.finalUrl || item.url}`;
+                  const reasonLine = dl.tooLarge
+                    ? `\nUkuran file melebihi batas ${maxMb} MB (${(dl.sizeBytes / (1024 * 1024)).toFixed(1)} MB).`
+                    : (item.itemType === 'assign' ? '' : '\nBuka langsung di LMS untuk melihat konten.');
+                  const msg = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}${reasonLine}\nLink: ${dl.finalUrl || item.url}`;
                   await sendGroupNotification(targetGroupJid, msg, false);
                   await integrationService.markLmsItemSeen(item, 1);
                 } catch (dlErr) {
+                  console.error(`[SCHEDULER] Gagal unduh/kirim file LMS '${item.title}':`, dlErr.message);
                   const msg = `*${typeLabel.toUpperCase()} LMS UNIKOM*\n\nMatkul: *${item.courseName}*\nJudul: ${item.title}\nLink: ${item.url}`;
                   await sendGroupNotification(targetGroupJid, msg, false);
                   await integrationService.markLmsItemSeen(item, 1);

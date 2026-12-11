@@ -859,15 +859,22 @@ export async function downloadMoodleFile(fileUrl, cookie, maxBytes = 25 * 1024 *
   }
 
   const contentType = resp.headers.get('content-type') || 'application/octet-stream';
-  // Jika masih halaman HTML wrapper Moodle (/mod/resource/view.php tidak redirect langsung), cari link pluginfile.php
+  // Jika masih halaman HTML wrapper Moodle (/mod/resource/view.php atau /mod/assign/view.php), cari link pluginfile.php konten/lampiran asli (abaikan avatar/icon tema)
   if (contentType.includes('text/html') && !finalUrl.includes('pluginfile.php')) {
     const html = await resp.text();
-    const pfMatch = html.match(/href=["']([^"']*\/pluginfile\.php\/[^"']+)["']/i)
-      || html.match(/src=["']([^"']*\/pluginfile\.php\/[^"']+)["']/i);
-    if (!pfMatch) {
+    const allMatches = Array.from(
+      html.matchAll(/(?:href|src|data)=["']([^"']*\/pluginfile\.php\/[^"']+)["']/gi)
+    ).map(m => m[1].replace(/&amp;/g, '&'));
+
+    const contentFileUrl = allMatches.find(u =>
+      /(?:mod_resource|mod_folder|mod_assign|mod_page|course\/section)\//i.test(u) &&
+      !/\/user\/icon\/|\/core_admin\/|\/theme_/i.test(u)
+    );
+
+    if (!contentFileUrl) {
       return { isHtmlPage: true, finalUrl };
     }
-    return await downloadMoodleFile(new URL(pfMatch[1].replace(/&amp;/g, '&'), finalUrl).toString(), formatCookieHeader(jar), maxBytes);
+    return await downloadMoodleFile(new URL(contentFileUrl, finalUrl).toString(), formatCookieHeader(jar), maxBytes);
   }
 
   const contentLen = Number(resp.headers.get('content-length') || 0);

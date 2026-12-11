@@ -173,7 +173,7 @@ export async function forceReconnect(reason = 'Manual/Watchdog Reconnect') {
 /**
  * Cek apakah socket WebSocket Baileys benar-benar berstatus OPEN
  */
-export function isSocketOpen(sock) {
+export function isSocketOpen(sock = botState.socket) {
   if (!sock || !sock.ws) return false;
   return sock.ws.isOpen === true || sock.ws.socket?.readyState === 1;
 }
@@ -590,7 +590,7 @@ export async function sendGroupNotification(targetGroupJid, text, mentionAll = t
 }
 
 export async function sendGroupDocument(targetGroupJid, buffer, { fileName = 'materi.bin', mimetype = 'application/octet-stream', caption = '' } = {}) {
-  if (!isSocketOpen()) {
+  if (!botState.socket || botState.status !== 'connected') {
     throw new Error('Bot WhatsApp sedang tidak tersambung.');
   }
   if (!targetGroupJid) {
