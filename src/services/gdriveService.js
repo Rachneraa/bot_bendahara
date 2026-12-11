@@ -490,6 +490,8 @@ export async function uploadLmsMaterialToDrive(messageService, { item, fileName,
     fileId: up.fileId,
     fileName: up.fileName,
     webViewLink: up.webViewLink,
+    folderId: target.folderId,
+    folderUrl: `https://drive.google.com/drive/folders/${target.folderId}`,
     folderPath: `${mapped.folderName || mapped.folderId}/${target.folderLabel}`,
     createdDuplicateFolder: target.createdDuplicateFolder
   };

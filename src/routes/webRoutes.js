@@ -2225,15 +2225,16 @@ router.post('/api/ai/gdrive/test-upload', requireAuth, async (req, res) => {
       buffer: dl.buffer
     });
 
-    if (!upRes.uploaded || !upRes.webViewLink) {
+    if (!upRes.uploaded || !(upRes.folderUrl || upRes.webViewLink)) {
       return res.status(400).json({
         success: false,
         message: `Upload Google Drive gagal (${upRes.reason || 'unknown'}).`
       });
     }
 
+    const driveTargetUrl = upRes.folderUrl || upRes.webViewLink;
     const typeLabel = pickedItem.itemType === 'assign' ? 'Tugas' : 'Materi';
-    const driveLine = `\nGoogle Drive: ${upRes.webViewLink}`;
+    const driveLine = `\nGoogle Drive: ${driveTargetUrl}`;
     const folderLine = `\nFolder Drive: ${upRes.folderPath}`;
 
     if (dl.sizeBytes <= maxWaBytes) {
@@ -2255,7 +2256,7 @@ router.post('/api/ai/gdrive/test-upload', requireAuth, async (req, res) => {
       courseName: pickedItem.courseName,
       sectionName: pickedItem.sectionName,
       folderPath: upRes.folderPath,
-      driveUrl: upRes.webViewLink,
+      driveUrl: driveTargetUrl,
       testGroupJid,
       message: `Uji coba berhasil! File "${dl.fileName}" (${pickedItem.courseName} / ${pickedItem.sectionName}) di-upload ke Drive (${upRes.folderPath}) dan dikirim ke Grup Tes (${testGroupJid}).`
     });

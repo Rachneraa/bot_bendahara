@@ -218,8 +218,8 @@ export function startScheduler() {
                           mimetype: dl.mimetype,
                           buffer: dl.buffer
                         });
-                        if (upRes.uploaded && upRes.webViewLink) {
-                          driveUrl = upRes.webViewLink;
+                        if (upRes.uploaded && (upRes.folderUrl || upRes.webViewLink)) {
+                          driveUrl = upRes.folderUrl || upRes.webViewLink;
                           console.log(`[SCHEDULER] Upload Google Drive berhasil: '${dl.fileName}' -> ${upRes.folderPath}`);
                         }
                       } catch (gdErr) {
