@@ -9,6 +9,7 @@ import aiService from '../services/aiService.js';
 import crypto from 'node:crypto';
 import * as integrationService from '../services/integrationService.js';
 import * as gdriveService from '../services/gdriveService.js';
+import emailScheduleService, { toJakartaYmd } from '../services/emailScheduleService.js';
 import recipientService from '../services/recipientService.js';
 import formatter from '../utils/formatter.js';
 import fs from 'fs';
@@ -1703,6 +1704,23 @@ router.get('/integrasi/gmail/filter', requireAuth, async (req, res) => {
   }
 });
 
+router.get('/integrasi/gmail/sandbox', requireAuth, async (req, res) => {
+  try {
+    const [integrations, testGroupJid] = await Promise.all([
+      integrationService.getIntegrationStatus(messageService),
+      messageService.getSetting('test_group_jid', '')
+    ]);
+    res.render('gmail-sandbox', {
+      user: req.session.user,
+      integrations,
+      testGroupJid,
+      todayYmd: toJakartaYmd(new Date())
+    });
+  } catch (err) {
+    res.status(500).send('Error loading halaman Sandbox Gmail: ' + err.message);
+  }
+});
+
 router.get(['/ai/integrasi/gdrive/auth', '/integrasi/gdrive/auth'], requireAuth, async (req, res) => {
   try {
     const cfg = await gdriveService.getGdriveConfig(messageService);
@@ -2148,6 +2166,50 @@ router.post('/api/ai/integrations/gmail-filter/test', requireAuth, async (req, r
       excludeKeywords
     });
     res.json({ success: true, ...diag });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/ai/integrations/gmail-sandbox', requireAuth, async (req, res) => {
+  try {
+    const { from, subject, date, body, referenceDateStr } = req.body || {};
+    const sim = await emailScheduleService.simulateEmailScheduleChange(messageService, {
+      from,
+      subject,
+      date,
+      body,
+      referenceDateStr
+    });
+    res.json({ success: true, simulation: sim });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/ai/integrations/gmail-sandbox/send-test', requireAuth, async (req, res) => {
+  try {
+    const testGroupJid = String(await messageService.getSetting('test_group_jid', '')).trim();
+    if (!testGroupJid) {
+      return res.status(400).json({ success: false, message: 'Grup Testing (test_group_jid) belum disetel.' });
+    }
+    const { messageText } = req.body || {};
+    if (!messageText || !String(messageText).trim()) {
+      return res.status(400).json({ success: false, message: 'Teks preview kosong.' });
+    }
+
+    const payloadText = `🧪 *[SIMULASI SANDBOX EMAIL → JADWAL]*\n\n${String(messageText).trim()}`;
+    if (bridgeService.isBridgeMode()) {
+      await bridgeService.callRemoteBot('/api/bridge/send', 'POST', {
+        targetGroupJid: testGroupJid,
+        messageText: payloadText,
+        mentionAll: false
+      });
+    } else {
+      await sendGroupNotification(testGroupJid, payloadText, false);
+    }
+
+    res.json({ success: true, testGroupJid, message: `Preview simulasi dikirim ke Grup Testing (${testGroupJid}).` });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }

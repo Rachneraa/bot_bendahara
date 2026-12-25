@@ -1,0 +1,310 @@
+<%- include('layout/header', { pageTitle: 'Sandbox Jadwal dari Email', pageDesc: 'Simulasi dry-run perubahan jadwal harian dari teks email dosen tanpa mengubah database' }) %>
+
+<%
+  const gm = (typeof integrations !== 'undefined' && integrations && integrations.gmail) ? integrations.gmail : {};
+  const todayDefault = (typeof todayYmd !== 'undefined' && todayYmd) ? todayYmd : '2026-12-26';
+%>
+
+<div class="gmail-filter-topbar">
+  <div class="gmail-breadcrumb">
+    <a href="/integrasi">Integrasi</a>
+    <span>›</span>
+    <a href="/integrasi?tab=gmail">Gmail</a>
+    <span>›</span>
+    <strong style="color: #fff;">Sandbox Jadwal</strong>
+    <span class="badge <%= gm.connected ? 'badge-connected' : 'badge-disconnected' %>" style="margin-left: 8px;">
+      <span class="status-dot"></span>
+      Mode Dry-Run (Aman)
+    </span>
+  </div>
+
+  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+    <a href="/integrasi?tab=gmail" class="btn btn-secondary btn-sm">← Kembali ke Gmail</a>
+    <a href="/integrasi/gmail/filter" class="btn btn-secondary btn-sm">
+      <svg class="ic"><use href="#ic-list"/></svg> Filter Kata
+    </a>
+  </div>
+</div>
+
+<div class="integ-info-box is-purple" style="margin-bottom: 18px;">
+  <strong>Mode Sandbox (Dry-Run):</strong> Simulasi ini memakai AI aktif &amp; daftar jadwal asli dari database untuk menguji deteksi perubahan jadwal dari email, <strong>tanpa mengubah database</strong> dan <strong>tanpa mengirim pesan ke Grup Kelas Utama</strong>.
+</div>
+
+<div class="glass-card" style="padding: 20px; margin-bottom: 20px;">
+  <div class="card-header">
+    <div class="card-title"><svg class="ic"><use href="#ic-sparkles"/></svg> Preset Skenario Uji Cepat</div>
+    <span class="text-muted text-sm">Klik salah satu contoh untuk mengisi form di bawah</span>
+  </div>
+
+  <div class="integ-actions" style="margin-top: 10px;">
+    <button type="button" class="btn btn-secondary btn-sm" onclick="loadPreset('batal_algo')">
+      Algoritma Teori &amp; Praktikum Batal
+    </button>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="loadPreset('online_bindo')">
+      Bahasa Indonesia Online
+    </button>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="loadPreset('pindah_logika')">
+      Logika Komputasi Pindah Hari/Jam
+    </button>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="loadPreset('non_jadwal')">
+      Email Non-Jadwal (Workshop)
+    </button>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="loadPreset('stale_old')">
+      Email Lama (Tanggal Lewat)
+    </button>
+  </div>
+
+  <form onsubmit="runSandboxSimulation(event)" style="margin-top: 16px;">
+    <div class="integ-form-grid-2">
+      <div class="form-group">
+        <label for="sbFrom">Pengirim (From)</label>
+        <input type="text" id="sbFrom" value="UNIKOM <donotreply@info.unikom.ac.id>" required>
+      </div>
+      <div class="form-group">
+        <label for="sbSubject">Subjek Email</label>
+        <input type="text" id="sbSubject" value="Perkuliahan Algoritma dan Struktur Data Minggu Ini" required>
+      </div>
+    </div>
+
+    <div class="integ-form-grid-2">
+      <div class="form-group">
+        <label for="sbEmailDate">Tanggal Email Dikirim (YYYY-MM-DD)</label>
+        <input type="date" id="sbEmailDate" value="<%= todayDefault %>" required>
+      </div>
+      <div class="form-group">
+        <label for="sbRefToday">Tanggal Simulasi "Hari Ini" (YYYY-MM-DD)</label>
+        <input type="date" id="sbRefToday" value="<%= todayDefault %>" required>
+        <small style="color: var(--text-dim); margin-top: 4px; display: block;">
+          Ubah ke tanggal contoh email (mis. 2026-12-21) bila ingin menyimulasikan email minggu lalu.
+        </small>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="sbBody">Isi Email (Tempel Teks Email Dosen di Sini)</label>
+      <textarea id="sbBody" rows="7" style="width: 100%; resize: vertical;" required>Assalamualaikum,
+Perkuliahan Algoritma untuk minggu ini (baik teori maupun praktikum) ditiadakan, karena saya ada keperluan yang tidak dapat ditinggalkan. Terima kasih.
+
+Dari : Tati Harihayati Mardzuki, S.T, M.T
+Mata Kuliah : Algoritma dan Struktur Data
+Kelas : IF-4/S1/I</textarea>
+    </div>
+
+    <div class="integ-actions">
+      <button type="submit" class="btn btn-primary" id="btnRunSandbox">
+        <svg class="ic"><use href="#ic-sparkles"/></svg> Jalankan Simulasi (Dry-Run)
+      </button>
+    </div>
+  </form>
+</div>
+
+<!-- Hasil Simulasi -->
+<div id="sandboxResultWrap" style="display: none;">
+  <div class="glass-card" style="padding: 20px; margin-bottom: 18px;">
+    <div class="card-header">
+      <div class="card-title"><svg class="ic"><use href="#ic-info"/></svg> Keputusan Parser AI &amp; Guard</div>
+      <span class="badge" id="sbDecisionBadge">-</span>
+    </div>
+    <div id="sbSummaryBox" style="margin-top: 10px; font-size: 0.9rem;"></div>
+  </div>
+
+  <div class="gmail-filter-grid" style="margin-bottom: 18px;">
+    <div class="glass-card" style="padding: 20px;">
+      <div class="card-header">
+        <div class="card-title" style="color: #cbd5e1;">Jadwal Harian Sebelumnya</div>
+        <span class="pesan-pill" id="sbDayLabelBefore">-</span>
+      </div>
+      <pre id="sbBeforePreview" style="white-space: pre-wrap; font-family: inherit; font-size: 0.85rem; color: var(--text-muted); margin-top: 12px; background: rgba(10,6,28,0.6); padding: 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08);"></pre>
+    </div>
+
+    <div class="glass-card" style="padding: 20px;">
+      <div class="card-header">
+        <div class="card-title" style="color: #86efac;">Jadwal Harian Setelah Simulasi</div>
+        <span class="pesan-pill" id="sbDayLabelAfter">-</span>
+      </div>
+      <pre id="sbAfterPreview" style="white-space: pre-wrap; font-family: inherit; font-size: 0.85rem; color: #fff; margin-top: 12px; background: rgba(10,6,28,0.6); padding: 14px; border-radius: 10px; border: 1px solid rgba(134,239,172,0.25);"></pre>
+    </div>
+  </div>
+
+  <div class="gmail-filter-grid">
+    <div class="glass-card" style="padding: 20px;">
+      <div class="card-header">
+        <div class="card-title">Pratinjau Pengumuman Grup Kelas</div>
+      </div>
+      <pre id="sbGroupPreview" style="white-space: pre-wrap; font-family: inherit; font-size: 0.85rem; color: var(--text-muted); margin-top: 12px; background: rgba(10,6,28,0.6); padding: 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08);"></pre>
+      <div class="integ-actions" id="sbSendTestWrap" style="display: none;">
+        <button type="button" class="btn btn-secondary btn-sm" id="btnSendSandboxTest" onclick="sendPreviewToTestGroup()">
+          <svg class="ic"><use href="#ic-send"/></svg> Kirim Preview ke Grup Testing
+        </button>
+      </div>
+    </div>
+
+    <div class="glass-card" style="padding: 20px;">
+      <div class="card-header">
+        <div class="card-title">Catatan ke Admin + JSON AI</div>
+      </div>
+      <pre id="sbAdminNotePreview" style="white-space: pre-wrap; font-family: inherit; font-size: 0.85rem; color: var(--text-muted); margin-top: 12px; background: rgba(10,6,28,0.6); padding: 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08);"></pre>
+      <pre id="sbRawJson" style="white-space: pre-wrap; font-family: 'JetBrains Mono', monospace; font-size: 0.76rem; color: #c4b5fd; margin-top: 10px; background: rgba(10,6,28,0.75); padding: 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08); max-height: 220px; overflow: auto;"></pre>
+    </div>
+  </div>
+</div>
+
+<div class="integ-toast" id="sandboxToast" role="status" aria-live="polite"></div>
+
+<script>
+  const PRESETS = {
+    batal_algo: {
+      from: 'UNIKOM <donotreply@info.unikom.ac.id>',
+      subject: 'Perkuliahan Algoritma dan Struktur Data Minggu Ini',
+      emailDate: '2026-12-21',
+      refToday: '2026-12-21',
+      body: 'Assalamualaikum,\nPerkuliahan Algoritma untuk minggu ini (baik teori maupun praktikum) ditiadakan, karena saya ada keperluan yang tidak dapat ditinggalkan. Terima kasih.\n\nDari : Tati Harihayati Mardzuki, S.T, M.T\nMata Kuliah : Algoritma dan Struktur Data\nKelas : IF-4/S1/I'
+    },
+    online_bindo: {
+      from: 'UNIKOM <donotreply@info.unikom.ac.id>',
+      subject: 'perkuliahan besok dilaksanakan online',
+      emailDate: '2026-12-22',
+      refToday: '2026-12-22',
+      body: 'sehubungan bapak besok pagi ada agenda, perkuliahan bahasa Indonesia besok dilaksanakan secara online dari pukul 09.00--09.30. ketua kelas membuat linknya ya. Nanti link-nya share kepada bapak. terima kasih.\n\nDari : Assoc. Prof. Dr. Juanda, M.Pd.\nMata Kuliah : Bahasa Indonesia\nKelas : IF-4/S1/I'
+    },
+    pindah_logika: {
+      from: 'UNIKOM <donotreply@info.unikom.ac.id>',
+      subject: 'Penggantian Jadwal Kuliah Logika Komputasi',
+      emailDate: '<%= todayDefault %>',
+      refToday: '<%= todayDefault %>',
+      body: 'Assalamualaikum Wr.Wb.\nKuliah Logika Komputasi minggu ini dipindahkan ke hari Rabu pukul 13:00 - 14:40 WIB di Ruang R5402. Mohon diperhatikan.\n\nDari : Sufa atin, S.T, M.Kom\nMata Kuliah : Logika Komputasi\nKelas : IF-4/S1/I'
+    },
+    non_jadwal: {
+      from: 'Gemini Academy <gemini.academy@eduplus.unikom.ac.id>',
+      subject: '[INVITATION] WORKSHOP ONLINE GEMINI ACADEMY',
+      emailDate: '<%= todayDefault %>',
+      refToday: '<%= todayDefault %>',
+      body: 'Halo teman-teman! Gemini Academy menghadirkan live workshop online membuat Website CV & Portofolio Pribadi via Google Meet.'
+    },
+    stale_old: {
+      from: 'UNIKOM <donotreply@info.unikom.ac.id>',
+      subject: 'Perkuliahan Algoritma dan Struktur Data Minggu Ini',
+      emailDate: '2026-12-21',
+      refToday: '<%= todayDefault %>',
+      body: 'Assalamualaikum,\nPerkuliahan Algoritma untuk minggu ini (baik teori maupun praktikum) ditiadakan, karena saya ada keperluan yang tidak dapat ditinggalkan.\n\nDari : Tati Harihayati Mardzuki, S.T, M.T\nMata Kuliah : Algoritma dan Struktur Data\nKelas : IF-4/S1/I'
+    }
+  };
+
+  let lastGroupAnnouncement = '';
+
+  function showSandboxToast(msg, isError = false) {
+    const el = document.getElementById('sandboxToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'integ-toast show ' + (isError ? 'is-error' : 'is-success');
+    clearTimeout(window.__sbToastTimer);
+    window.__sbToastTimer = setTimeout(() => el.classList.remove('show'), 3800);
+  }
+
+  function escHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function loadPreset(key) {
+    const p = PRESETS[key];
+    if (!p) return;
+    document.getElementById('sbFrom').value = p.from;
+    document.getElementById('sbSubject').value = p.subject;
+    document.getElementById('sbEmailDate').value = p.emailDate;
+    document.getElementById('sbRefToday').value = p.refToday;
+    document.getElementById('sbBody').value = p.body;
+    showSandboxToast('Preset skenario dimuat. Klik "Jalankan Simulasi (Dry-Run)".');
+  }
+
+  async function runSandboxSimulation(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btnRunSandbox');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Menganalisis dengan AI...';
+
+    try {
+      const resp = await fetch('/api/ai/integrations/gmail-sandbox', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from: document.getElementById('sbFrom').value.trim(),
+          subject: document.getElementById('sbSubject').value.trim(),
+          date: document.getElementById('sbEmailDate').value,
+          referenceDateStr: document.getElementById('sbRefToday').value,
+          body: document.getElementById('sbBody').value
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) throw new Error(data.message || 'Simulasi gagal.');
+
+      const sim = data.simulation;
+      document.getElementById('sandboxResultWrap').style.display = 'block';
+
+      const badge = document.getElementById('sbDecisionBadge');
+      if (sim.willApply) {
+        badge.className = 'badge badge-connected';
+        badge.textContent = `AKAN DITERAPKAN (${String(sim.parsed?.action || '').toUpperCase()})`;
+      } else {
+        badge.className = 'badge badge-disconnected';
+        badge.textContent = 'TIDAK DIUBAH (DILEWATI)';
+      }
+
+      const matchedNames = (sim.matchedSchedules || []).map(s => `${s.course_name} (${s.day_of_week})`).join(', ') || '-';
+      document.getElementById('sbSummaryBox').innerHTML = `
+        <div><strong>Alasan Keputusan:</strong> ${escHtml(sim.applyReason)}</div>
+        <div class="text-muted text-sm" style="margin-top: 6px;">
+          Provider AI: <code>${escHtml(sim.providerUsed || '-')}</code> ·
+          Matkul Cocok: <strong>${escHtml(matchedNames)}</strong> ·
+          Rentang Tanggal Valid: <code>${escHtml(sim.todayStr)} s.d. ${escHtml(sim.maxDateStr)}</code>
+        </div>
+      `;
+
+      const dayLabel = (sim.targetDay || '-').toUpperCase();
+      document.getElementById('sbDayLabelBefore').textContent = dayLabel;
+      document.getElementById('sbDayLabelAfter').textContent = dayLabel;
+      document.getElementById('sbBeforePreview').textContent = sim.dailyBeforeText || '-';
+      document.getElementById('sbAfterPreview').textContent = sim.dailyAfterText || '-';
+      document.getElementById('sbGroupPreview').textContent = sim.groupAnnouncementText || '(Tidak ada pengumuman grup karena jadwal tidak berubah)';
+      document.getElementById('sbAdminNotePreview').textContent = sim.adminNoteText || '(Tidak ada catatan perubahan jadwal)';
+      document.getElementById('sbRawJson').textContent = JSON.stringify(sim.parsed || {}, null, 2);
+
+      lastGroupAnnouncement = sim.groupAnnouncementText || '';
+      document.getElementById('sbSendTestWrap').style.display = lastGroupAnnouncement ? 'flex' : 'none';
+      showSandboxToast('Simulasi dry-run selesai.');
+    } catch (err) {
+      showSandboxToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  async function sendPreviewToTestGroup() {
+    if (!lastGroupAnnouncement) return;
+    const btn = document.getElementById('btnSendSandboxTest');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Mengirim...';
+    try {
+      const resp = await fetch('/api/ai/integrations/gmail-sandbox/send-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messageText: lastGroupAnnouncement })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) throw new Error(data.message || 'Gagal kirim ke Grup Testing.');
+      showSandboxToast(data.message);
+    } catch (err) {
+      showSandboxToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+</script>
+
+<%- include('layout/footer') %>

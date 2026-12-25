@@ -1,0 +1,455 @@
+import aiService from './aiService.js';
+import jadwalService from './jadwalService.js';
+import messageService from './messageService.js';
+import { formatTime, getIndonesianDayName } from '../utils/formatter.js';
+
+const INDONESIAN_DAYS = ['minggu', 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu'];
+
+export function toJakartaYmd(dateInput = new Date()) {
+  const dt = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(dt.getTime())) return '';
+  return dt.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+}
+
+export function addDaysYmd(ymd, days) {
+  const [y, m, d] = String(ymd || '').split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function getDayNameFromYmd(ymd) {
+  const [y, m, d] = String(ymd || '').split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return INDONESIAN_DAYS[dt.getUTCDay()] || '';
+}
+
+/**
+ * Ekstrak blok metadata standar email broadcast UNIKOM:
+ * Dari : <Nama Dosen>
+ * Mata Kuliah : <Nama Matkul>
+ * Kelas : <Kelas>
+ */
+export function extractUnikomMeta(body = '') {
+  const text = String(body || '');
+  const pick = (label) => {
+    const m = text.match(new RegExp(`${label}\\s*:\\s*([^\\r\\n]+)`, 'i'));
+    return m ? m[1].replace(/\s+/g, ' ').trim() : '';
+  };
+
+  return {
+    lecturer: pick('Dari'),
+    courseName: pick('Mata Kuliah'),
+    className: pick('Kelas')
+  };
+}
+
+/**
+ * Validasi pengirim & kelas untuk mencegah mahasiswa/spam mengubah jadwal.
+ */
+export function validateEmailScheduleEligibility({ from = '', body = '' }) {
+  const fromLow = String(from || '').toLowerCase();
+  const meta = extractUnikomMeta(body);
+
+  if (fromLow.includes('@mahasiswa.unikom.ac.id')) {
+    return { eligible: false, meta, reason: 'Pengirim berasal dari domain mahasiswa (@mahasiswa.unikom.ac.id).' };
+  }
+
+  const hasOfficialDomain =
+    fromLow.includes('donotreply@info.unikom.ac.id') ||
+    /@(?:[a-z0-9-]+\.)?unikom\.ac\.id\b/i.test(fromLow);
+  const hasUnikomSignature = Boolean(meta.lecturer && meta.courseName);
+
+  if (!hasOfficialDomain && !hasUnikomSignature) {
+    return {
+      eligible: false,
+      meta,
+      reason: 'Email bukan dari pengirim resmi UNIKOM dan tidak memiliki blok metadata Dari / Mata Kuliah.'
+    };
+  }
+
+  if (meta.className) {
+    const normClass = meta.className.toUpperCase().replace(/\s+/g, '');
+    if (!normClass.includes('IF-4') && !normClass.includes('IF4')) {
+      return {
+        eligible: false,
+        meta,
+        reason: `Metadata Kelas "${meta.className}" bukan kelas IF-4.`
+      };
+    }
+  }
+
+  return { eligible: true, meta, reason: 'Pengirim/metadata UNIKOM terverifikasi.' };
+}
+
+function parseJsonFromAi(rawText = '') {
+  const cleaned = String(rawText || '')
+    .replace(/```json\s*/gi, '')
+    .replace(/```\s*/g, '')
+    .trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error('Respons AI tidak mengandung JSON valid.');
+  }
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
+
+function normalizeTimeStr(val = '', fallback = '') {
+  const m = String(val || '').match(/(\d{1,2})[:.](\d{2})/);
+  if (!m) return fallback;
+  const hh = String(Math.min(23, Math.max(0, parseInt(m[1], 10)))).padStart(2, '0');
+  const mm = String(Math.min(59, Math.max(0, parseInt(m[2], 10)))).padStart(2, '0');
+  return `${hh}:${mm}:00`;
+}
+
+export function buildScheduleChangeGroupMessage({ action, schedules, parsed, meta }) {
+  const names = schedules.map(s => `*${s.course_name}* (${s.day_of_week.toUpperCase()} ${formatTime(s.start_time)}-${formatTime(s.end_time)})`).join('\n• ');
+  const dosen = meta?.lecturer || schedules[0]?.lecturer || 'Dosen Pengampu';
+
+  if (action === 'batal') {
+    return (
+      `📢 *INFO PERUBAHAN JADWAL KULIAH (DIBATALKAN)*\n\n` +
+      `Berdasarkan email dosen *${dosen}*:\n` +
+      `• ${names}\n` +
+      `📅 Tanggal: *${parsed.target_date}*\n` +
+      `❌ Status: *DIBATALKAN / DITIADAKAN*\n` +
+      `📝 Keterangan: ${parsed.reason || 'Dosen berhalangan hadir'}\n\n` +
+      `_Jadwal harian dan pengingat otomatis telah disesuaikan._`
+    );
+  }
+
+  if (action === 'online') {
+    return (
+      `📢 *INFO PERUBAHAN JADWAL KULIAH (DARING / ONLINE)*\n\n` +
+      `Berdasarkan email dosen *${dosen}*:\n` +
+      `• ${names}\n` +
+      `📅 Tanggal: *${parsed.target_date}*\n` +
+      `💻 Status: *KULIAH ONLINE (DARING)*\n` +
+      `🔗 Info/Waktu: ${parsed.online_info || 'Dilaksanakan secara online'}\n\n` +
+      `_Jadwal harian dan pengingat otomatis telah disesuaikan._`
+    );
+  }
+
+  return (
+    `📢 *INFO PERUBAHAN JADWAL KULIAH (PINDAH JADWAL)*\n\n` +
+    `Berdasarkan email dosen *${dosen}*:\n` +
+    `• ${names}\n` +
+    `📅 Tanggal Pengganti: *${parsed.target_date}* (${String(parsed.new_day || '').toUpperCase()})\n` +
+    `🕧 Jam: *${parsed.start_time || '-'} s.d ${parsed.end_time || '-'} WIB*\n` +
+    `📍 Lokasi: *${parsed.new_location || 'Sesuai info dosen'}*\n\n` +
+    `_Jadwal harian dan pengingat otomatis telah disesuaikan._`
+  );
+}
+
+export function buildScheduleChangeAdminNote({ action, schedules, parsed }) {
+  const listStr = schedules.map(s => `${s.course_name} (${s.day_of_week})`).join(', ');
+  const firstCourse = schedules[0]?.course_name || 'matkul';
+  return (
+    `⚡ *Auto-Update Jadwal Diterapkan:*\n` +
+    `• Aksi: *${action.toUpperCase()}*\n` +
+    `• Matkul: *${listStr}*\n` +
+    `• Tanggal Target: ${parsed.target_date}\n` +
+    `• Koreksi jika keliru: \`!bot kuliah normal ${firstCourse}\``
+  );
+}
+
+/**
+ * Analisis email menggunakan AI aktif terhadap daftar jadwal database.
+ */
+export async function analyzeEmailScheduleChange(msgSvc = messageService, {
+  from = '',
+  subject = '',
+  date = '',
+  body = '',
+  referenceDateStr = ''
+} = {}) {
+  const eligibility = validateEmailScheduleEligibility({ from, body });
+  const todayStr = referenceDateStr && /^\d{4}-\d{2}-\d{2}$/.test(referenceDateStr)
+    ? referenceDateStr
+    : toJakartaYmd(new Date());
+  const maxDateStr = addDaysYmd(todayStr, 7);
+
+  if (!eligibility.eligible) {
+    return {
+      eligible: false,
+      eligibilityReason: eligibility.reason,
+      meta: eligibility.meta,
+      todayStr,
+      maxDateStr,
+      parsed: { action: 'none', schedule_ids: [], target_date: '', confidence: 0, summary: eligibility.reason },
+      willApply: false,
+      applyReason: eligibility.reason
+    };
+  }
+
+  const allSchedules = await jadwalService.getAllSchedules(true);
+  if (!allSchedules.length) {
+    return {
+      eligible: true,
+      eligibilityReason: eligibility.reason,
+      meta: eligibility.meta,
+      todayStr,
+      maxDateStr,
+      parsed: { action: 'none', schedule_ids: [], target_date: '', confidence: 0, summary: 'Tidak ada jadwal aktif di database.' },
+      willApply: false,
+      applyReason: 'Tidak ada jadwal aktif di database.'
+    };
+  }
+
+  const aiConfig = await aiService.getAIConfig(msgSvc);
+  const apiKey = await aiService.getProviderApiKey(aiConfig.provider, msgSvc);
+  if (!apiKey && aiConfig.provider !== 'custom') {
+    throw new Error(`API Key AI (${aiConfig.provider}) belum diatur.`);
+  }
+
+  const emailSentYmd = date ? (toJakartaYmd(date) || todayStr) : todayStr;
+  const emailSentDay = getDayNameFromYmd(emailSentYmd) || getIndonesianDayName(new Date());
+  const todayDay = getDayNameFromYmd(todayStr) || getIndonesianDayName(new Date());
+
+  const schedulesSlim = allSchedules.map(s => ({
+    id: s.id,
+    day_of_week: s.day_of_week,
+    start_time: formatTime(s.start_time),
+    end_time: formatTime(s.end_time),
+    course_name: s.course_name,
+    lecturer: s.lecturer,
+    note: s.note || ''
+  }));
+
+  const systemPrompt = `Kamu adalah parser presisi untuk mendeteksi pengumuman perubahan jadwal kuliah dari email dosen UNIKOM.
+Tugasmu: analisis apakah email benar-benar menyatakan kelas dibatalkan/ditiadakan ("batal"), dialihkan menjadi kuliah daring/online ("online"), atau dipindah hari/jam/ruangnya ("pindah").
+Jika email hanya pengumuman umum (misal materi, salam, tugas biasa, workshop, presensi, atau tidak mengubah pelaksanaan kelas), WAJIB kembalikan action "none".
+
+Aturan penting:
+1. Cocokkan mata kuliah & dosen pada email terhadap daftar "schedules" berikut. Jika dosen menyebut "baik teori maupun praktikum" atau membatalkan seluruh pertemuan mata kuliah tersebut di minggu itu, masukkan SEMUA id jadwal yang terkait (misalnya teori DAN praktikum).
+2. Hitung "target_date" (YYYY-MM-DD) berdasarkan "email_sent_date" (${emailSentYmd}, hari ${emailSentDay}):
+   - Contoh: jika email dikirim Senin 21 Des dan menyebut "minggu ini ditiadakan", target_date adalah tanggal hari kuliah tersebut pada minggu itu (misal Selasa 22 Des = 2026-12-22).
+   - Contoh: jika email dikirim Selasa 22 Des dan menyebut "besok dilaksanakan online", target_date adalah 2026-12-23.
+   - Jika email menyebut "hari ini", target_date = email_sent_date.
+3. Jawab HANYA dengan satu objek JSON valid tanpa teks tambahan:
+{
+  "action": "none" | "batal" | "online" | "pindah",
+  "schedule_ids": [number],
+  "target_date": "YYYY-MM-DD",
+  "reason": "alasan singkat jika batal",
+  "online_info": "jam baru atau info link jika online",
+  "new_day": "senin|selasa|rabu|kamis|jumat|sabtu|minggu",
+  "start_time": "HH:mm",
+  "end_time": "HH:mm",
+  "new_location": "ruang/lokasi baru jika pindah",
+  "confidence": 0.0,
+  "summary": "ringkasan 1 kalimat"
+}`;
+
+  const userMessage =
+    `email_sent_date: ${emailSentYmd} (${emailSentDay})\n` +
+    `reference_today: ${todayStr} (${todayDay})\n` +
+    `from: ${from}\n` +
+    `subject: ${subject}\n` +
+    `extracted_meta: ${JSON.stringify(eligibility.meta)}\n` +
+    `schedules: ${JSON.stringify(schedulesSlim)}\n\n` +
+    `email_body:\n${String(body || '').slice(0, 2600)}`;
+
+  const rawReply = await aiService.chatWithProvider({
+    provider: aiConfig.provider,
+    model: aiConfig.model,
+    apiKey,
+    customUrl: aiConfig.customUrl,
+    systemPrompt,
+    history: [],
+    userMessage
+  });
+
+  const parsed = parseJsonFromAi(rawReply);
+  const action = ['batal', 'online', 'pindah'].includes(String(parsed.action || '').toLowerCase())
+    ? String(parsed.action).toLowerCase()
+    : 'none';
+
+  const scheduleMap = new Map(allSchedules.map(s => [Number(s.id), s]));
+  const rawIds = Array.isArray(parsed.schedule_ids) ? parsed.schedule_ids : [];
+  const validIds = [...new Set(rawIds.map(Number).filter(id => scheduleMap.has(id)))];
+  const matchedSchedules = validIds.map(id => scheduleMap.get(id));
+
+  const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.target_date || ''))
+    ? String(parsed.target_date)
+    : '';
+  const confidence = Number(parsed.confidence ?? 0);
+
+  let willApply = false;
+  let applyReason = '';
+
+  if (action === 'none') {
+    applyReason = parsed.summary || 'Email bukan pengumuman perubahan jadwal kelas.';
+  } else if (matchedSchedules.length === 0) {
+    applyReason = 'Mata kuliah pada email tidak cocok dengan jadwal aktif di database.';
+  } else if (confidence < 0.65) {
+    applyReason = `Tingkat keyakinan AI rendah (${confidence}).`;
+  } else if (!targetDate || targetDate < todayStr || targetDate > maxDateStr) {
+    applyReason = `Tanggal target (${targetDate || 'tidak terbaca'}) di luar rentang aktif (${todayStr} s.d. ${maxDateStr}).`;
+  } else {
+    willApply = true;
+    applyReason = `Siap mengubah ${matchedSchedules.length} jadwal (${matchedSchedules.map(s => s.course_name).join(', ')}) menjadi ${action.toUpperCase()} untuk tanggal ${targetDate}.`;
+  }
+
+  return {
+    eligible: true,
+    eligibilityReason: eligibility.reason,
+    meta: eligibility.meta,
+    providerUsed: `${aiConfig.provider} / ${aiConfig.model}`,
+    todayStr,
+    maxDateStr,
+    emailSentYmd,
+    parsed: {
+      ...parsed,
+      action,
+      schedule_ids: validIds,
+      target_date: targetDate,
+      confidence
+    },
+    allSchedules,
+    matchedSchedules,
+    willApply,
+    applyReason
+  };
+}
+
+/**
+ * Menjalankan simulasi dry-run tanpa mengubah database maupun mengirim ke grup utama.
+ */
+export async function simulateEmailScheduleChange(msgSvc = messageService, input = {}) {
+  const analysis = await analyzeEmailScheduleChange(msgSvc, input);
+  const allSchedules = analysis.allSchedules || await jadwalService.getAllSchedules(true);
+
+  const cloneList = (list) => list.map(s => ({ ...s }));
+  const beforeAll = cloneList(allSchedules);
+  const afterAll = cloneList(allSchedules);
+
+  if (analysis.willApply) {
+    const { parsed } = analysis;
+    const idSet = new Set(parsed.schedule_ids);
+    for (const s of afterAll) {
+      if (!idSet.has(Number(s.id))) continue;
+      if (parsed.action === 'batal') {
+        s.status_override = 'batal';
+        s.status_note = parsed.reason || 'Dosen berhalangan hadir / kelas kosong';
+        s.override_date = parsed.target_date;
+      } else if (parsed.action === 'online') {
+        s.status_override = 'online';
+        s.status_note = parsed.online_info || 'Via online (sesuai email dosen)';
+        s.override_date = parsed.target_date;
+      } else if (parsed.action === 'pindah') {
+        const cleanDay = String(parsed.new_day || getDayNameFromYmd(parsed.target_date) || s.day_of_week).toLowerCase().trim();
+        const cleanStart = normalizeTimeStr(parsed.start_time, s.start_time);
+        const cleanEnd = normalizeTimeStr(parsed.end_time, s.end_time);
+        const cleanLoc = String(parsed.new_location || s.note || 'Sesuai info').trim();
+        s.status_override = 'pindah';
+        s.override_day = cleanDay;
+        s.override_start_time = cleanStart;
+        s.override_end_time = cleanEnd;
+        s.override_location = cleanLoc;
+        s.override_date = parsed.target_date;
+        s.status_note = `Pindah ke ${cleanDay.toUpperCase()} (${formatTime(cleanStart)} - ${formatTime(cleanEnd)} WIB) di ${cleanLoc}`;
+      }
+    }
+  }
+
+  // Tentukan hari yang terdampak untuk ditampilkan di preview "Jadwal Harian Sebelum vs Sesudah"
+  const targetDay = analysis.parsed?.target_date
+    ? getDayNameFromYmd(analysis.parsed.target_date)
+    : (analysis.matchedSchedules?.[0]?.day_of_week || getDayNameFromYmd(analysis.todayStr));
+
+  const pickDaySchedules = (list, day) => list
+    .filter(s => (s.day_of_week === day && s.status_override !== 'pindah') || (s.status_override === 'pindah' && s.override_day === day))
+    .sort((a, b) => {
+      const ta = (a.status_override === 'pindah' && a.override_day === day ? a.override_start_time : a.start_time) || '';
+      const tb = (b.status_override === 'pindah' && b.override_day === day ? b.override_start_time : b.start_time) || '';
+      return ta.localeCompare(tb);
+    });
+
+  const beforeDay = pickDaySchedules(beforeAll, targetDay);
+  const afterDay = pickDaySchedules(afterAll, targetDay);
+
+  const template = await messageService.getTemplate('reminder_daily');
+  const defaultContent =
+    '📚 *JADWAL KULIAH HARI INI ({hari})* 📚\n\n' +
+    'Berikut adalah jadwal perkuliahan hari ini:\n\n' +
+    '{daftar_jadwal}\n\n' +
+    'Semangat kuliahnya rekan-rekan! 🚀';
+  const tplContent = template ? template.content : defaultContent;
+
+  const dailyBeforeText = messageService.buildDailyScheduleMessage(tplContent, beforeDay, targetDay);
+  const dailyAfterText = messageService.buildDailyScheduleMessage(tplContent, afterDay, targetDay);
+
+  const groupAnnouncementText = analysis.willApply
+    ? buildScheduleChangeGroupMessage({
+        action: analysis.parsed.action,
+        schedules: analysis.matchedSchedules,
+        parsed: analysis.parsed,
+        meta: analysis.meta
+      })
+    : '';
+
+  const adminNoteText = analysis.willApply
+    ? buildScheduleChangeAdminNote({
+        action: analysis.parsed.action,
+        schedules: analysis.matchedSchedules,
+        parsed: analysis.parsed
+      })
+    : '';
+
+  return {
+    ...analysis,
+    targetDay,
+    beforeDay,
+    afterDay,
+    dailyBeforeText,
+    dailyAfterText,
+    groupAnnouncementText,
+    adminNoteText
+  };
+}
+
+/**
+ * Terapkan perubahan jadwal nyata ke database (dipakai saat mode produksi diaktifkan nanti).
+ */
+export async function applyEmailScheduleChange(analysis) {
+  if (!analysis?.willApply || !analysis.matchedSchedules?.length) {
+    return { applied: false, updated: [] };
+  }
+
+  const { parsed, matchedSchedules } = analysis;
+  const updated = [];
+
+  for (const s of matchedSchedules) {
+    if (parsed.action === 'batal') {
+      const res = await jadwalService.setClassCancelled(s.id, parsed.reason || 'Dosen berhalangan hadir');
+      updated.push(res);
+    } else if (parsed.action === 'online') {
+      const res = await jadwalService.setClassOnline(s.id, parsed.online_info || 'Dilaksanakan online sesuai email dosen');
+      updated.push(res);
+    } else if (parsed.action === 'pindah') {
+      const cleanDay = String(parsed.new_day || getDayNameFromYmd(parsed.target_date) || s.day_of_week).toLowerCase().trim();
+      const startTime = formatTime(normalizeTimeStr(parsed.start_time, s.start_time));
+      const endTime = formatTime(normalizeTimeStr(parsed.end_time, s.end_time));
+      const res = await jadwalService.setClassRescheduled(s.id, {
+        newDay: cleanDay,
+        startTime,
+        endTime,
+        newLocation: parsed.new_location || s.note || 'Sesuai info'
+      });
+      updated.push(res);
+    }
+  }
+
+  return { applied: updated.length > 0, updated };
+}
+
+export default {
+  extractUnikomMeta,
+  validateEmailScheduleEligibility,
+  analyzeEmailScheduleChange,
+  simulateEmailScheduleChange,
+  applyEmailScheduleChange
+};
