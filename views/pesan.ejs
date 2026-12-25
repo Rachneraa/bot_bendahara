@@ -1,0 +1,454 @@
+<%- include('layout/header', { pageTitle: 'Kelola Penerima Pesan WhatsApp', pageDesc: 'Tempat kelola siapa saja yang akan menerima pesan' }) %>
+
+<%
+  const list = Array.isArray(recipients) ? recipients : [];
+  const gmailCount = list.filter(r => r.allow_gmail).length;
+  const botAdminCount = list.filter(r => r.type === 'user' && r.allow_bot).length;
+  const aiCount = list.filter(r => r.allow_ai).length;
+%>
+
+<div class="glass-card" style="padding: 20px;">
+  <div class="pesan-toolbar">
+    <div class="pesan-summary-pills">
+      <span class="pesan-pill">Total Kontak: <strong id="countTotal"><%= list.length %></strong></span>
+      <span class="pesan-pill <%= gmailCount === 0 ? 'is-warn' : '' %>">
+        Penerima Gmail: <strong id="countGmail"><%= gmailCount %></strong>
+      </span>
+      <span class="pesan-pill">Admin Bot WA: <strong id="countBotAdmin"><%= botAdminCount %></strong></span>
+      <span class="pesan-pill">Akses AI WA: <strong id="countAi"><%= aiCount %></strong></span>
+      <a href="/integrasi?tab=gmail" class="btn btn-secondary btn-sm" style="padding: 5px 12px; font-size: 0.78rem;">
+        <svg class="ic"><use href="#ic-mail"/></svg> Pengaturan Gmail
+      </a>
+    </div>
+
+    <button type="button" class="pesan-add-btn" onclick="openAddRecipientModal()">
+      <svg class="ic"><use href="#ic-plus"/></svg> Tambah Penerima
+    </button>
+  </div>
+
+  <div class="integ-info-box is-purple" style="margin-bottom: 16px;">
+    <strong>Fungsi Centang:</strong>
+    <strong>AI</strong> = akses AI WhatsApp (<code>!bot pan</code> &amp; reply materi) ·
+    <strong>GMAIL</strong> = penerima notifikasi email Gmail IMAP ·
+    <strong>LMS</strong> = penerima materi LMS (grup) / alert sesi LMS (pribadi) ·
+    <strong>BOT</strong> = whitelist Admin perintah <code>!bot</code> (pribadi) / jadwal kelas otomatis (grup).
+    <% if (gmailCount === 0) { %>
+      <br><span style="color: #fde68a;"><strong>Catatan:</strong> Belum ada kontak yang dicentang <strong>GMAIL</strong>, sehingga notifikasi email Gmail tidak dikirim ke siapa pun hingga Anda mengaktifkannya di bawah.</span>
+    <% } %>
+  </div>
+
+  <div class="pesan-board">
+    <div class="pesan-matrix" id="pesanMatrixBody">
+      <div class="pesan-row pesan-row-head">
+        <div>NAMA KONTAK</div>
+        <div class="pesan-col-check">AI</div>
+        <div class="pesan-col-check">GMAIL</div>
+        <div class="pesan-col-check">LMS</div>
+        <div class="pesan-col-check">BOT</div>
+        <div style="text-align: right;">AKSI</div>
+      </div>
+
+      <div id="pesanRowsContainer" style="display: flex; flex-direction: column; gap: 9px;">
+        <% if (list.length === 0) { %>
+          <div class="pesan-empty-state">
+            Belum ada penerima pesan terdaftar. Klik <strong>+ TAMBAH PENERIMA</strong> untuk menambahkan nomor atau grup WhatsApp.
+          </div>
+        <% } else { %>
+          <% list.forEach(function(item) { %>
+            <div class="pesan-row pesan-row-item" data-id="<%= item.id %>">
+              <div class="pesan-contact-cell">
+                <div class="pesan-contact-name">
+                  <span><%= item.name %></span>
+                  <span class="pesan-type-tag <%= item.type === 'group' ? 'is-group' : 'is-user' %>">
+                    <%= item.type === 'group' ? 'Grup' : 'Pribadi' %>
+                  </span>
+                </div>
+                <div class="pesan-contact-target"><%= item.displayTarget %></div>
+              </div>
+
+              <div class="pesan-col-check">
+                <label class="pesan-check-box" title="Izin AI WhatsApp">
+                  <input type="checkbox" <%= item.allow_ai ? 'checked' : '' %> onchange="togglePermission(<%= item.id %>, 'allow_ai', this)">
+                  <span class="pesan-check-ui"><svg class="ic"><use href="#ic-check"/></svg></span>
+                </label>
+              </div>
+
+              <div class="pesan-col-check">
+                <label class="pesan-check-box" title="Notifikasi Email Gmail">
+                  <input type="checkbox" <%= item.allow_gmail ? 'checked' : '' %> onchange="togglePermission(<%= item.id %>, 'allow_gmail', this)">
+                  <span class="pesan-check-ui"><svg class="ic"><use href="#ic-check"/></svg></span>
+                </label>
+              </div>
+
+              <div class="pesan-col-check">
+                <label class="pesan-check-box" title="Notifikasi / Alert LMS">
+                  <input type="checkbox" <%= item.allow_lms ? 'checked' : '' %> onchange="togglePermission(<%= item.id %>, 'allow_lms', this)">
+                  <span class="pesan-check-ui"><svg class="ic"><use href="#ic-check"/></svg></span>
+                </label>
+              </div>
+
+              <div class="pesan-col-check">
+                <label class="pesan-check-box" title="Admin Bot / Jadwal Grup">
+                  <input type="checkbox" <%= item.allow_bot ? 'checked' : '' %> onchange="togglePermission(<%= item.id %>, 'allow_bot', this)">
+                  <span class="pesan-check-ui"><svg class="ic"><use href="#ic-check"/></svg></span>
+                </label>
+              </div>
+
+              <div class="pesan-row-actions">
+                <button type="button" class="pesan-icon-btn" title="Kirim Pesan Tes WA" onclick="testRecipient(<%= item.id %>, this)">
+                  <svg class="ic"><use href="#ic-send"/></svg>
+                </button>
+                <button type="button" class="pesan-icon-btn" title="Edit Kontak" onclick="openEditRecipientModal(<%= item.id %>)">
+                  <svg class="ic"><use href="#ic-edit"/></svg>
+                </button>
+                <button type="button" class="pesan-icon-btn is-danger" title="Hapus Kontak" onclick="deleteRecipientRow(<%= item.id %>)">
+                  <svg class="ic"><use href="#ic-trash"/></svg>
+                </button>
+              </div>
+            </div>
+          <% }); %>
+        <% } %>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Tambah / Edit Penerima -->
+<div class="modal-overlay" id="modalRecipient">
+  <div class="modal-content" style="max-width: 520px;">
+    <div class="card-header">
+      <h3 class="card-title" id="modalRecipientTitle">
+        <svg class="ic"><use href="#ic-plus"/></svg> Tambah Penerima WhatsApp
+      </h3>
+      <button type="button" onclick="closeModal('modalRecipient')" class="modal-close-btn" aria-label="Tutup">
+        <svg class="ic"><use href="#ic-x"/></svg>
+      </button>
+    </div>
+
+    <form onsubmit="submitRecipientForm(event)">
+      <input type="hidden" id="recId" value="">
+
+      <div class="form-group">
+        <label for="recType">Tipe Penerima</label>
+        <select id="recType" onchange="onRecTypeChange()">
+          <option value="user">Nomor WhatsApp Pribadi</option>
+          <option value="group">Grup WhatsApp (@g.us)</option>
+        </select>
+      </div>
+
+      <div class="form-group" id="groupPickerWrap" style="display: none;">
+        <label for="recGroupSelect">Pilih Grup WhatsApp yang Diikuti Bot</label>
+        <select id="recGroupSelect" onchange="onPickJoinedGroup()">
+          <option value="">-- Memuat daftar grup atau ketik manual di bawah --</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="recName">Nama Kontak / Label</label>
+        <input type="text" id="recName" placeholder="Contoh: Rouf (Admin Utama) atau Teknik Informatika (Grup)" required>
+      </div>
+
+      <div class="form-group">
+        <label for="recTarget" id="recTargetLabel">Nomor WhatsApp (08xx atau 628xx)</label>
+        <input type="text" id="recTarget" placeholder="Contoh: 089612345678 atau 6289612345678" required>
+        <small id="recTargetHint" style="color: var(--text-dim); margin-top: 4px;">
+          Awalan <code>08</code> otomatis dinormalisasi menjadi <code>628</code>.
+        </small>
+      </div>
+
+      <div class="form-group">
+        <label>Izin &amp; Notifikasi Aktif</label>
+        <div class="pesan-modal-checks">
+          <label class="pesan-modal-check-card">
+            <input type="checkbox" id="recAi">
+            <span>AI</span>
+          </label>
+          <label class="pesan-modal-check-card">
+            <input type="checkbox" id="recGmail">
+            <span>GMAIL</span>
+          </label>
+          <label class="pesan-modal-check-card">
+            <input type="checkbox" id="recLms">
+            <span>LMS</span>
+          </label>
+          <label class="pesan-modal-check-card">
+            <input type="checkbox" id="recBot" checked>
+            <span>BOT</span>
+          </label>
+        </div>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" onclick="closeModal('modalRecipient')" class="btn btn-secondary">Batal</button>
+        <button type="submit" class="btn btn-primary" id="btnSaveRecipient">
+          <svg class="ic"><use href="#ic-save"/></svg> Simpan Penerima
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="integ-toast" id="pesanToast" role="status" aria-live="polite"></div>
+
+<script>
+  let recipientsData = <%- JSON.stringify(list) %>;
+  let joinedGroupsLoaded = false;
+
+  function showPesanToast(msg, isError = false) {
+    const el = document.getElementById('pesanToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'integ-toast show ' + (isError ? 'is-error' : 'is-success');
+    clearTimeout(window.__pesanToastTimer);
+    window.__pesanToastTimer = setTimeout(() => {
+      el.classList.remove('show');
+    }, 3600);
+  }
+
+  function escHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function renderRecipientsTable() {
+    const container = document.getElementById('pesanRowsContainer');
+    const gmailCount = recipientsData.filter(r => r.allow_gmail).length;
+    const botAdminCount = recipientsData.filter(r => r.type === 'user' && r.allow_bot).length;
+    const aiCount = recipientsData.filter(r => r.allow_ai).length;
+
+    document.getElementById('countTotal').textContent = recipientsData.length;
+    document.getElementById('countGmail').textContent = gmailCount;
+    document.getElementById('countBotAdmin').textContent = botAdminCount;
+    document.getElementById('countAi').textContent = aiCount;
+
+    if (!recipientsData.length) {
+      container.innerHTML = '<div class="pesan-empty-state">Belum ada penerima pesan terdaftar. Klik <strong>+ TAMBAH PENERIMA</strong> untuk menambahkan nomor atau grup WhatsApp.</div>';
+      return;
+    }
+
+    container.innerHTML = recipientsData.map(item => `
+      <div class="pesan-row pesan-row-item" data-id="${item.id}">
+        <div class="pesan-contact-cell">
+          <div class="pesan-contact-name">
+            <span>${escHtml(item.name)}</span>
+            <span class="pesan-type-tag ${item.type === 'group' ? 'is-group' : 'is-user'}">
+              ${item.type === 'group' ? 'Grup' : 'Pribadi'}
+            </span>
+          </div>
+          <div class="pesan-contact-target">${escHtml(item.displayTarget)}</div>
+        </div>
+
+        <div class="pesan-col-check">
+          <label class="pesan-check-box" title="Izin AI WhatsApp">
+            <input type="checkbox" ${item.allow_ai ? 'checked' : ''} onchange="togglePermission(${item.id}, 'allow_ai', this)">
+            <span class="pesan-check-ui"><svg class="ic"><use href="#ic-check"/></svg></span>
+          </label>
+        </div>
+
+        <div class="pesan-col-check">
+          <label class="pesan-check-box" title="Notifikasi Email Gmail">
+            <input type="checkbox" ${item.allow_gmail ? 'checked' : ''} onchange="togglePermission(${item.id}, 'allow_gmail', this)">
+            <span class="pesan-check-ui"><svg class="ic"><use href="#ic-check"/></svg></span>
+          </label>
+        </div>
+
+        <div class="pesan-col-check">
+          <label class="pesan-check-box" title="Notifikasi / Alert LMS">
+            <input type="checkbox" ${item.allow_lms ? 'checked' : ''} onchange="togglePermission(${item.id}, 'allow_lms', this)">
+            <span class="pesan-check-ui"><svg class="ic"><use href="#ic-check"/></svg></span>
+          </label>
+        </div>
+
+        <div class="pesan-col-check">
+          <label class="pesan-check-box" title="Admin Bot / Jadwal Grup">
+            <input type="checkbox" ${item.allow_bot ? 'checked' : ''} onchange="togglePermission(${item.id}, 'allow_bot', this)">
+            <span class="pesan-check-ui"><svg class="ic"><use href="#ic-check"/></svg></span>
+          </label>
+        </div>
+
+        <div class="pesan-row-actions">
+          <button type="button" class="pesan-icon-btn" title="Kirim Pesan Tes WA" onclick="testRecipient(${item.id}, this)">
+            <svg class="ic"><use href="#ic-send"/></svg>
+          </button>
+          <button type="button" class="pesan-icon-btn" title="Edit Kontak" onclick="openEditRecipientModal(${item.id})">
+            <svg class="ic"><use href="#ic-edit"/></svg>
+          </button>
+          <button type="button" class="pesan-icon-btn is-danger" title="Hapus Kontak" onclick="deleteRecipientRow(${item.id})">
+            <svg class="ic"><use href="#ic-trash"/></svg>
+          </button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  async function loadJoinedGroupsIfNeeded() {
+    if (joinedGroupsLoaded) return;
+    const sel = document.getElementById('recGroupSelect');
+    try {
+      const resp = await fetch('/api/pesan/groups');
+      const data = await resp.json();
+      const groups = data.groups || [];
+      if (groups.length > 0) {
+        sel.innerHTML = '<option value="">-- Pilih Grup WhatsApp (opsional) --</option>' +
+          groups.map(g => `<option value="${escHtml(g.jid)}" data-name="${escHtml(g.name)}">${escHtml(g.name)} (${escHtml(g.jid)})</option>`).join('');
+      } else {
+        sel.innerHTML = '<option value="">-- Tidak ada grup terbaca (isi JID manual di bawah) --</option>';
+      }
+      joinedGroupsLoaded = true;
+    } catch (_) {
+      sel.innerHTML = '<option value="">-- Gagal memuat grup (isi JID manual di bawah) --</option>';
+    }
+  }
+
+  function onRecTypeChange() {
+    const type = document.getElementById('recType').value;
+    const isGroup = type === 'group';
+    document.getElementById('groupPickerWrap').style.display = isGroup ? 'block' : 'none';
+    document.getElementById('recTargetLabel').textContent = isGroup
+      ? 'ID Grup WhatsApp (JID)'
+      : 'Nomor WhatsApp (08xx atau 628xx)';
+    document.getElementById('recTarget').placeholder = isGroup
+      ? 'Contoh: 120363428576625090@g.us'
+      : 'Contoh: 089612345678 atau 6289612345678';
+    document.getElementById('recTargetHint').innerHTML = isGroup
+      ? 'Pilih dari daftar grup di atas atau tempel ID grup berakhiran <code>@g.us</code>.'
+      : 'Awalan <code>08</code> otomatis dinormalisasi menjadi <code>628</code>.';
+    if (isGroup) loadJoinedGroupsIfNeeded();
+  }
+
+  function onPickJoinedGroup() {
+    const sel = document.getElementById('recGroupSelect');
+    const opt = sel.options[sel.selectedIndex];
+    if (!opt || !opt.value) return;
+    document.getElementById('recTarget').value = opt.value;
+    const nameInput = document.getElementById('recName');
+    if (!nameInput.value.trim() && opt.dataset.name) {
+      nameInput.value = opt.dataset.name;
+    }
+  }
+
+  function openAddRecipientModal() {
+    document.getElementById('recId').value = '';
+    document.getElementById('modalRecipientTitle').innerHTML = '<svg class="ic"><use href="#ic-plus"/></svg> Tambah Penerima WhatsApp';
+    document.getElementById('recType').value = 'user';
+    document.getElementById('recName').value = '';
+    document.getElementById('recTarget').value = '';
+    document.getElementById('recAi').checked = false;
+    document.getElementById('recGmail').checked = false;
+    document.getElementById('recLms').checked = false;
+    document.getElementById('recBot').checked = true;
+    onRecTypeChange();
+    openModal('modalRecipient');
+  }
+
+  function openEditRecipientModal(id) {
+    const item = recipientsData.find(r => r.id === id);
+    if (!item) return;
+    document.getElementById('recId').value = String(item.id);
+    document.getElementById('modalRecipientTitle').innerHTML = '<svg class="ic"><use href="#ic-edit"/></svg> Edit Penerima WhatsApp';
+    document.getElementById('recType').value = item.type;
+    document.getElementById('recName').value = item.name;
+    document.getElementById('recTarget').value = item.target;
+    document.getElementById('recAi').checked = Boolean(item.allow_ai);
+    document.getElementById('recGmail').checked = Boolean(item.allow_gmail);
+    document.getElementById('recLms').checked = Boolean(item.allow_lms);
+    document.getElementById('recBot').checked = Boolean(item.allow_bot);
+    onRecTypeChange();
+    openModal('modalRecipient');
+  }
+
+  async function submitRecipientForm(e) {
+    e.preventDefault();
+    const id = document.getElementById('recId').value.trim();
+    const btn = document.getElementById('btnSaveRecipient');
+    btn.disabled = true;
+
+    const payload = {
+      type: document.getElementById('recType').value,
+      name: document.getElementById('recName').value.trim(),
+      target: document.getElementById('recTarget').value.trim(),
+      allow_ai: document.getElementById('recAi').checked,
+      allow_gmail: document.getElementById('recGmail').checked,
+      allow_lms: document.getElementById('recLms').checked,
+      allow_bot: document.getElementById('recBot').checked
+    };
+
+    try {
+      const resp = await fetch(id ? `/api/pesan/${id}` : '/api/pesan', {
+        method: id ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) throw new Error(data.message || 'Gagal menyimpan penerima.');
+      recipientsData = data.recipients || recipientsData;
+      renderRecipientsTable();
+      closeModal('modalRecipient');
+      showPesanToast(id ? 'Data penerima berhasil diperbarui.' : 'Penerima baru berhasil ditambahkan.');
+    } catch (err) {
+      showPesanToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function togglePermission(id, field, checkbox) {
+    const nextVal = checkbox.checked;
+    checkbox.disabled = true;
+    try {
+      const resp = await fetch(`/api/pesan/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [field]: nextVal })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) throw new Error(data.message || 'Gagal memperbarui izin.');
+      recipientsData = data.recipients || recipientsData;
+      renderRecipientsTable();
+      showPesanToast('Izin penerima tersimpan.');
+    } catch (err) {
+      checkbox.checked = !nextVal;
+      showPesanToast(err.message, true);
+    } finally {
+      checkbox.disabled = false;
+    }
+  }
+
+  async function testRecipient(id, btn) {
+    const prevHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<svg class="ic"><use href="#ic-clock"/></svg>';
+    try {
+      const resp = await fetch(`/api/pesan/${id}/test`, { method: 'POST' });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) throw new Error(data.message || 'Gagal mengirim pesan tes.');
+      showPesanToast(data.message);
+    } catch (err) {
+      showPesanToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = prevHtml;
+    }
+  }
+
+  async function deleteRecipientRow(id) {
+    const item = recipientsData.find(r => r.id === id);
+    if (!confirm(`Hapus "${item ? item.name : 'penerima ini'}" dari daftar?`)) return;
+    try {
+      const resp = await fetch(`/api/pesan/${id}`, { method: 'DELETE' });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) throw new Error(data.message || 'Gagal menghapus penerima.');
+      recipientsData = data.recipients || recipientsData;
+      renderRecipientsTable();
+      showPesanToast('Penerima dihapus.');
+    } catch (err) {
+      showPesanToast(err.message, true);
+    }
+  }
+</script>
+
+<%- include('layout/footer') %>

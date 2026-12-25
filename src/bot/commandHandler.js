@@ -4,8 +4,9 @@ import messageService from '../services/messageService.js';
 import spinService from '../services/spinService.js';
 import aiService from '../services/aiService.js';
 import * as integrationService from '../services/integrationService.js';
+import recipientService from '../services/recipientService.js';
 import formatter from '../utils/formatter.js';
-import { getCachedGroupMetadata } from './adminHandler.js';
+import { getCachedGroupMetadata, isUserAdmin } from './adminHandler.js';
 import { downloadImageFromMessage, downloadDocumentFromQuotedMessage } from './baileys.js';
 
 export const PAN_COOLDOWN_MS = 10_000;
@@ -1857,6 +1858,9 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
           return;
         }
         await messageService.setSetting('target_group_jid', groupJid);
+        try {
+          await recipientService.upsertGroupRecipient(groupJid, 'Grup Kelas Utama', { allow_ai: true, allow_lms: true, allow_bot: true });
+        } catch (_) {}
         await reply(`✅ Berhasil! Grup ini didaftarkan sebagai *Grup Kelas Utama* untuk pengingat otomatis.\n\nID Grup: \`${groupJid}\``);
         break;
       }
@@ -1874,6 +1878,9 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
           return;
         }
         await messageService.setSetting('test_group_jid', groupJid);
+        try {
+          await recipientService.upsertGroupRecipient(groupJid, 'Grup Testing', { allow_ai: true, allow_bot: true });
+        } catch (_) {}
         await reply(`🧪 Berhasil! Grup ini didaftarkan sebagai *Grup Testing / Uji Coba*.\n\nAnda dapat menguji fitur bot di sini tanpa mengganggu grup utama. Untuk simulasi pengingat jadwal, ketik:\n\`!bot test reminder\`\n\nID Grup Testing: \`${groupJid}\``);
         break;
       }
@@ -2729,6 +2736,17 @@ export function formatLmsCourseBySection(courseName, items = []) {
 }
 
 export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = false) {
+  const aiPerm = await recipientService.checkWaAiPermission({
+    isGroup: messageInfo.isGroup,
+    groupJid: messageInfo.groupJid,
+    senderNumber: messageInfo.senderNumber,
+    isAdmin
+  });
+  if (!aiPerm.groupAllowed) {
+    await reply('🔒 Fitur AI WhatsApp dinonaktifkan untuk grup/kontak ini di menu *Kelola Pesan*.');
+    return;
+  }
+
   const promptTextRaw = String(rawText || '').replace(/^!bot\s+pan\b\s*/i, '').trim();
   let attachment = null;
   try {
@@ -2766,8 +2784,8 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
     }
   }
 
-  if (!isAdmin) {
-    await reply('🔒 Perintah `!bot pan` (non-LMS) khusus untuk Admin saja guna mencegah spam AI.');
+  if (!aiPerm.generalPanAllowed) {
+    await reply('🔒 Perintah `!bot pan` (non-LMS) khusus untuk Admin / kontak dengan izin AI di menu Kelola Pesan.');
     return;
   }
 
@@ -2999,7 +3017,7 @@ export async function handleLmsNumberReply(sock, messageInfo, stanzaId, isAdmin 
 }
 
 export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
-  const { rawText, fromJid } = messageInfo;
+  const { rawText, fromJid, isGroup, groupJid, senderNumber } = messageInfo;
   const reply = async (text) => {
     try {
       return await sock.sendMessage(fromJid, { text }, { quoted: messageInfo.rawMsg });
@@ -3007,6 +3025,17 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
       return await sock.sendMessage(fromJid, { text });
     }
   };
+
+  const isPrivateAdmin = !isGroup ? await isUserAdmin(sock, messageInfo) : false;
+  const aiPerm = await recipientService.checkWaAiPermission({
+    isGroup,
+    groupJid,
+    senderNumber,
+    isAdmin: isPrivateAdmin
+  });
+  if (!aiPerm.groupAllowed) {
+    return false;
+  }
 
   const elapsed = Date.now() - lastPanUsedAt;
   if (elapsed < PAN_COOLDOWN_MS) {

@@ -1,4 +1,5 @@
 import { getSetting } from '../services/messageService.js';
+import { getAllowedBotAdminNumbers } from '../services/recipientService.js';
 import { cleanPhoneNumber } from '../utils/formatter.js';
 
 // Cache in-memory untuk metadata grup agar terhindar dari rate-overlimit (429) Baileys
@@ -46,19 +47,8 @@ export async function isUserAdmin(sock, messageInfo) {
     const senderJid = messageInfo.senderJid || ''; // e.g. 6281234567890:2@s.whatsapp.net atau 12345@lid
     const senderNumber = cleanPhoneNumber(senderJid);
 
-    // 1. Ambil nomor whitelist dari .env dan database settings
-    const envAdmins = (process.env.ADMIN_NUMBERS || '')
-      .split(',')
-      .map(n => cleanPhoneNumber(n))
-      .filter(Boolean);
-
-    const dbAdminsStr = await getSetting('admin_numbers', '');
-    const dbAdmins = dbAdminsStr
-      .split(',')
-      .map(n => cleanPhoneNumber(n))
-      .filter(Boolean);
-
-    const allWhitelist = new Set([...envAdmins, ...dbAdmins]);
+    // 1. Ambil nomor whitelist dari Kelola Penerima / DB settings (override .env jika sudah diisi)
+    const allWhitelist = await getAllowedBotAdminNumbers();
 
     // Jika nomor pengirim langsung cocok dengan whitelist
     if (senderNumber && allWhitelist.has(senderNumber)) {

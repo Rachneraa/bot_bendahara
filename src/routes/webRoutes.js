@@ -9,11 +9,12 @@ import aiService from '../services/aiService.js';
 import crypto from 'node:crypto';
 import * as integrationService from '../services/integrationService.js';
 import * as gdriveService from '../services/gdriveService.js';
+import recipientService from '../services/recipientService.js';
 import formatter from '../utils/formatter.js';
 import fs from 'fs';
 import path from 'path';
 import { exec } from 'child_process';
-import { botState, requestPairingCodeManual, resetAuthSession, sendGroupNotification, sendGroupDocument, initBaileys, forceReconnect, isSocketOpen, recentMessageLogs, AUTH_DIR } from '../bot/baileys.js';
+import { botState, requestPairingCodeManual, resetAuthSession, sendGroupNotification, sendPrivateMessage, getJoinedGroups, sendGroupDocument, initBaileys, forceReconnect, isSocketOpen, recentMessageLogs, AUTH_DIR } from '../bot/baileys.js';
 
 const router = express.Router();
 
@@ -157,6 +158,11 @@ router.get('/api/diagnostics', async (req, res) => {
 
   const targetGroup = await messageService.getSetting('target_group_jid', '');
   const testGroup = await messageService.getSetting('test_group_jid', '');
+  const [effectiveAdminsSet, gmailRecipients, lmsAlertRecipients] = await Promise.all([
+    recipientService.getAllowedBotAdminNumbers(),
+    recipientService.getGmailRecipients(),
+    recipientService.getLmsUserAlertRecipients()
+  ]);
 
   res.json({
     status: 'ok',
@@ -171,6 +177,9 @@ router.get('/api/diagnostics', async (req, res) => {
     config: {
       envAdmins,
       dbAdmins,
+      effectiveAdmins: [...effectiveAdminsSet],
+      gmailRecipients,
+      lmsAlertRecipients,
       targetGroup,
       testGroup
     },
@@ -427,6 +436,25 @@ router.post('/api/bridge/send', verifyBridge, async (req, res) => {
     const { targetGroupJid, messageText, mentionAll } = req.body;
     await sendGroupNotification(targetGroupJid, messageText, Boolean(mentionAll));
     res.json({ success: true, message: 'Pesan terkirim ke WhatsApp' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/bridge/send-dm', verifyBridge, async (req, res) => {
+  try {
+    const { target, messageText } = req.body;
+    await sendPrivateMessage(target, messageText);
+    res.json({ success: true, message: 'Pesan privat terkirim ke WhatsApp' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/api/bridge/groups', verifyBridge, async (req, res) => {
+  try {
+    const groups = await getJoinedGroups();
+    res.json({ success: true, groups });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -1170,7 +1198,7 @@ router.post('/messages/settings/update', requireAuth, async (req, res) => {
     const { target_group_jid, test_group_jid, admin_numbers, weekly_dues_amount } = req.body;
     if (target_group_jid !== undefined) await messageService.setSetting('target_group_jid', target_group_jid.trim());
     if (test_group_jid !== undefined) await messageService.setSetting('test_group_jid', test_group_jid.trim());
-    if (admin_numbers !== undefined) await messageService.setSetting('admin_numbers', admin_numbers.trim());
+    if (admin_numbers !== undefined) await recipientService.syncRecipientsFromAdminNumbers(admin_numbers);
     if (weekly_dues_amount !== undefined) await messageService.setSetting('weekly_dues_amount', weekly_dues_amount.trim());
     res.redirect('/messages?status=settings_saved');
   } catch (err) {
@@ -2288,6 +2316,127 @@ router.post('/api/ai/gdrive/test-upload', requireAuth, async (req, res) => {
       testGroupJid,
       message: `Uji coba berhasil! File "${dl.fileName}" (${pickedItem.courseName} / ${pickedItem.sectionName}) di-upload ke Drive (${upRes.folderPath}) dan dikirim ke Grup Tes (${testGroupJid}).`
     });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// KELOLA PENERIMA PESAN WHATSAPP (/pesan)
+// -------------------------------------------------------------
+router.get('/pesan', requireAuth, async (req, res) => {
+  try {
+    const [recipients, targetGroupJid, testGroupJid] = await Promise.all([
+      recipientService.listRecipients(),
+      messageService.getSetting('target_group_jid', ''),
+      messageService.getSetting('test_group_jid', '')
+    ]);
+    res.render('pesan', {
+      user: req.session.user,
+      recipients,
+      targetGroupJid,
+      testGroupJid
+    });
+  } catch (err) {
+    res.status(500).send('Error loading halaman Kelola Pesan: ' + err.message);
+  }
+});
+
+router.get('/api/pesan', requireAuth, async (req, res) => {
+  try {
+    const recipients = await recipientService.listRecipients();
+    res.json({ success: true, recipients });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/api/pesan/groups', requireAuth, async (req, res) => {
+  try {
+    let groups = [];
+    if (bridgeService.isBridgeMode()) {
+      const remote = await bridgeService.callRemoteBot('/api/bridge/groups');
+      groups = remote?.groups || [];
+    } else {
+      groups = await getJoinedGroups();
+    }
+    res.json({ success: true, groups });
+  } catch (err) {
+    res.json({ success: true, groups: [], warning: err.message });
+  }
+});
+
+router.post('/api/pesan', requireAuth, async (req, res) => {
+  try {
+    const { name, target, type, allow_ai, allow_gmail, allow_lms, allow_bot } = req.body;
+    const id = await recipientService.createRecipient({
+      name,
+      target,
+      type,
+      allow_ai: Boolean(allow_ai),
+      allow_gmail: Boolean(allow_gmail),
+      allow_lms: Boolean(allow_lms),
+      allow_bot: Boolean(allow_bot)
+    });
+    const recipients = await recipientService.listRecipients();
+    res.json({ success: true, id, recipients });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.patch('/api/pesan/:id', requireAuth, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!id) return res.status(400).json({ success: false, message: 'ID tidak valid.' });
+    await recipientService.updateRecipient(id, req.body || {});
+    const recipients = await recipientService.listRecipients();
+    res.json({ success: true, recipients });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/api/pesan/:id', requireAuth, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!id) return res.status(400).json({ success: false, message: 'ID tidak valid.' });
+    await recipientService.deleteRecipient(id);
+    const recipients = await recipientService.listRecipients();
+    res.json({ success: true, recipients });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/pesan/:id/test', requireAuth, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const recipients = await recipientService.listRecipients();
+    const rec = recipients.find(r => r.id === id);
+    if (!rec) return res.status(404).json({ success: false, message: 'Penerima tidak ditemukan.' });
+
+    const text =
+      `🧪 *TES PESAN WHATSAPP — CHIKA BOT*\n\n` +
+      `Halo *${rec.name}*,\n` +
+      `Pesan ini adalah uji coba pengiriman dari menu *Kelola Pesan*.\n` +
+      `Izin aktif: ${[
+        rec.allow_ai ? 'AI' : null,
+        rec.allow_gmail ? 'GMAIL' : null,
+        rec.allow_lms ? 'LMS' : null,
+        rec.allow_bot ? 'BOT' : null
+      ].filter(Boolean).join(', ') || 'Belum ada izin dicentang'}.`;
+
+    if (bridgeService.isBridgeMode()) {
+      await bridgeService.callRemoteBot('/api/bridge/send-dm', 'POST', {
+        target: rec.target,
+        messageText: text
+      });
+    } else {
+      await sendPrivateMessage(rec.target, text);
+    }
+
+    res.json({ success: true, message: `Pesan tes berhasil dikirim ke ${rec.name} (${rec.displayTarget}).` });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }

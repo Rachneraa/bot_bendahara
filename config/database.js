@@ -135,6 +135,22 @@ async function ensureSchemaMigrations() {
         INDEX idx_sess_expires (expires_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS wa_recipients (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        name VARCHAR(120) NOT NULL,
+        target VARCHAR(100) NOT NULL,
+        type ENUM('user', 'group') NOT NULL DEFAULT 'user',
+        allow_ai TINYINT(1) NOT NULL DEFAULT 0,
+        allow_gmail TINYINT(1) NOT NULL DEFAULT 0,
+        allow_lms TINYINT(1) NOT NULL DEFAULT 0,
+        allow_bot TINYINT(1) NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uniq_recipient_target (target)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
   } catch (err) {
     console.warn('[DB] Peringatan migrasi tabel ujian/AI/LMS:', err.message);
   }

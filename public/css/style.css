@@ -2304,3 +2304,293 @@ textarea.siaran-tpl-textarea {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ============================================================= */
+/* HALAMAN KELOLA PENERIMA PESAN WHATSAPP (/pesan - Figma Frame) */
+/* ============================================================= */
+.pesan-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.pesan-summary-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pesan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: rgba(37, 19, 77, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text-muted);
+}
+
+.pesan-pill strong {
+  color: #fff;
+}
+
+.pesan-pill.is-warn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+
+.pesan-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 10px;
+  font-weight: 700;
+  font-size: 0.85rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: var(--accent-gradient);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: var(--shadow-glow);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.pesan-add-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+
+.pesan-board {
+  background: #0b0720;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  padding: 8px;
+  overflow-x: auto;
+}
+
+.pesan-matrix {
+  min-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.pesan-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.8fr) repeat(4, 92px) 132px;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-radius: 10px;
+}
+
+.pesan-row-head {
+  background: #25134d;
+  border-radius: 10px 10px 4px 4px;
+  padding: 18px 18px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff;
+}
+
+.pesan-row-head .pesan-col-check {
+  text-align: center;
+}
+
+.pesan-row-item {
+  background: #151129;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.pesan-row-item:nth-of-type(odd) {
+  background: #100c24;
+}
+
+.pesan-row-item:hover {
+  background: #1d163b;
+  border-color: rgba(157, 113, 232, 0.35);
+}
+
+.pesan-contact-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pesan-contact-name {
+  font-weight: 600;
+  font-size: 0.96rem;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pesan-contact-target {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+  word-break: break-all;
+}
+
+.pesan-type-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.pesan-type-tag.is-group {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.pesan-type-tag.is-user {
+  background: rgba(157, 113, 232, 0.16);
+  color: #d8b4fe;
+  border: 1px solid rgba(157, 113, 232, 0.32);
+}
+
+.pesan-col-check {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.pesan-check-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  cursor: pointer;
+}
+
+.pesan-check-box input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.pesan-check-ui {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: transparent;
+  transition: all 0.16s ease;
+}
+
+.pesan-check-box:hover .pesan-check-ui {
+  border-color: var(--accent-light);
+  background: rgba(106, 47, 200, 0.18);
+}
+
+.pesan-check-box input:checked + .pesan-check-ui {
+  background: var(--accent-gradient);
+  border-color: #c4b5fd;
+  color: #fff;
+  box-shadow: 0 0 14px rgba(106, 47, 200, 0.45);
+}
+
+.pesan-check-box input:disabled + .pesan-check-ui {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.pesan-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.pesan-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.pesan-icon-btn:hover {
+  background: rgba(106, 47, 200, 0.35);
+  border-color: var(--accent-light);
+  color: #fff;
+}
+
+.pesan-icon-btn.is-danger:hover {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: rgba(248, 113, 113, 0.6);
+  color: #fecaca;
+}
+
+.pesan-empty-state {
+  text-align: center;
+  padding: 40px 20px;
+  color: var(--text-dim);
+  font-size: 0.92rem;
+}
+
+.pesan-modal-checks {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.pesan-modal-check-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-soft);
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.pesan-modal-check-card input {
+  width: 18px;
+  height: 18px;
+  accent-color: #7c3aed;
+}
+
+@media (max-width: 640px) {
+  .pesan-modal-checks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

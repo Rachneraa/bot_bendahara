@@ -583,10 +583,64 @@ export async function sendGroupNotification(targetGroupJid, text, mentionAll = t
     }
   }
 
-  return await botState.socket.sendMessage(targetGroupJid, {
-    text,
-    mentions
-  });
+  const payload = mentions.length > 0 ? { text, mentions } : { text };
+  return await botState.socket.sendMessage(targetGroupJid, payload);
+}
+
+/**
+ * Mengirim pesan privat (DM) atau pesan ke grup target dengan validasi onWhatsApp untuk nomor pribadi
+ * dan tanpa field mentions kosong agar terhindar dari error bad-request Baileys.
+ */
+export async function sendPrivateMessage(targetNumberOrJid, text) {
+  if (!botState.socket || botState.status !== 'connected') {
+    throw new Error('Bot belum terhubung ke WhatsApp.');
+  }
+
+  const raw = String(targetNumberOrJid || '').trim();
+  if (!raw) {
+    throw new Error('Target nomor atau grup WhatsApp kosong.');
+  }
+
+  if (raw.endsWith('@g.us')) {
+    return await botState.socket.sendMessage(raw, { text });
+  }
+
+  const digits = cleanPhoneNumber(raw);
+  if (!digits || digits.length < 8) {
+    throw new Error(`Nomor WhatsApp tidak valid: ${raw}`);
+  }
+
+  let resolvedJid = `${digits}@s.whatsapp.net`;
+  try {
+    const waCheck = await botState.socket.onWhatsApp(digits);
+    const match = Array.isArray(waCheck) ? waCheck[0] : null;
+    if (match && match.exists === false) {
+      throw new Error(`Nomor ${digits} tidak terdaftar di WhatsApp.`);
+    }
+    if (match && match.exists && match.jid) {
+      resolvedJid = match.jid;
+    }
+  } catch (err) {
+    if (err.message.includes('tidak terdaftar')) throw err;
+    console.warn(`[WA] Peringatan onWhatsApp(${digits}):`, err.message);
+  }
+
+  return await botState.socket.sendMessage(resolvedJid, { text });
+}
+
+export async function getJoinedGroups() {
+  if (!botState.socket || botState.status !== 'connected') {
+    return [];
+  }
+  try {
+    const groupsMap = await botState.socket.groupFetchAllParticipating();
+    return Object.values(groupsMap || {})
+      .map(g => ({ jid: g.id, name: g.subject || g.id }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  } catch (err) {
+    console.warn('[WA] Gagal mengambil daftar grup:', err.message);
+    return [];
+  }
 }
 
 export async function sendGroupDocument(targetGroupJid, buffer, { fileName = 'materi.bin', mimetype = 'application/octet-stream', caption = '' } = {}) {
@@ -612,6 +666,8 @@ export default {
   requestPairingCodeManual,
   resetAuthSession,
   sendGroupNotification,
+  sendPrivateMessage,
+  getJoinedGroups,
   sendGroupDocument,
   extractMessageText,
   isSocketOpen,

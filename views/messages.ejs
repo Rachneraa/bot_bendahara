@@ -241,6 +241,9 @@
       <div class="form-group">
         <label for="adminNumbers">Nomor Admin Whitelist (Pisahkan Koma)</label>
         <input type="text" id="adminNumbers" name="admin_numbers" value="<%= settings.admin_numbers || '' %>" placeholder="Contoh: 6281234567890, 6289876543210">
+        <small style="color: var(--text-dim); margin-top: 4px;">
+          Tersinkron dengan izin <strong>BOT</strong> di menu <a href="/pesan" style="color: var(--accent-light);">Kelola Pesan</a>. Menyimpan di sini akan meng-override daftar <code>.env</code>.
+        </small>
       </div>
 
       <div class="form-group">

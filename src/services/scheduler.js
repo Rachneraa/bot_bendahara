@@ -3,21 +3,10 @@ import jadwalService from './jadwalService.js';
 import messageService from './messageService.js';
 import * as integrationService from './integrationService.js';
 import * as gdriveService from './gdriveService.js';
-import { sendGroupNotification, sendGroupDocument, botState } from '../bot/baileys.js';
+import recipientService from './recipientService.js';
+import { sendGroupNotification, sendPrivateMessage, sendGroupDocument, botState } from '../bot/baileys.js';
 import { recordSentLmsDoc } from '../bot/commandHandler.js';
 import { formatTime, formatDateIndo } from '../utils/formatter.js';
-
-function getFirstAdminJid(rawAdmins) {
-  const first = String(rawAdmins || '')
-    .split(',')
-    .map(s => s.trim())
-    .find(Boolean);
-  if (!first) return '';
-  let digits = first.replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('0')) digits = `62${digits.slice(1)}`;
-  return `${digits}@s.whatsapp.net`;
-}
 
 export function startScheduler() {
   console.log('[SCHEDULER] Layanan pengingat kelas otomatis (cron) diaktifkan (interval: 1 menit).');
@@ -32,6 +21,11 @@ export function startScheduler() {
       const targetGroupJid = await messageService.getSetting('target_group_jid');
       if (!targetGroupJid) {
         return; // Belum diset grup target
+      }
+
+      const groupBotEnabled = await recipientService.isGroupBotEnabled(targetGroupJid);
+      if (!groupBotEnabled) {
+        return;
       }
 
       const now = new Date();
@@ -143,16 +137,16 @@ export function startScheduler() {
       // 1. Agenda tugas / kuis / UTS dari kalender LMS (.ics / token) tidak diberitahukan ke grup WA
       const targetGroupJid = await messageService.getSetting('target_group_jid');
 
-      // 1b. Pantau Materi Baru LMS UNIKOM (Web Session) -> download & teruskan ke grup utama
-      const rawAdmins = (await messageService.getSetting('admin_numbers', '')) || process.env.ADMIN_NUMBERS || '';
-      const adminJid = getFirstAdminJid(rawAdmins);
+      // 1b. Pantau Materi Baru LMS UNIKOM (Web Session) -> download & teruskan ke grup yang diizinkan LMS
+      const lmsGroupTargets = await recipientService.getLmsGroupTargets(targetGroupJid);
+      const lmsAlertTargets = await recipientService.getLmsUserAlertRecipients();
       const lmsMonitorEnabled = await messageService.getSetting('lms_monitor_enabled', '1');
       const hasWebLms = Boolean(
         (await messageService.getSetting('lms_session_cookie', '')) ||
         (await messageService.getSetting('lms_web_username_enc', ''))
       );
 
-      if (targetGroupJid && lmsMonitorEnabled !== '0' && hasWebLms) {
+      if (lmsGroupTargets.length > 0 && lmsMonitorEnabled !== '0' && hasWebLms) {
         try {
           const scanRes = await integrationService.scanLmsMaterials(messageService);
           if (scanRes.baselineInitialized) {
@@ -227,27 +221,29 @@ export function startScheduler() {
                         lmsUrl: dl.finalUrl || item.url,
                         includeAiReplyHint: true
                       });
-                      const sentDoc = await sendGroupDocument(targetGroupJid, dl.buffer, {
-                        fileName: dl.fileName,
-                        mimetype: dl.mimetype,
-                        caption
-                      });
                       const extracted = integrationService.extractDocumentForAi({
                         buffer: dl.buffer,
                         fileName: dl.fileName,
                         mimetype: dl.mimetype
                       });
-                      recordSentLmsDoc(sentDoc?.key?.id, {
-                        courseId: item.courseId || '',
-                        title: item.title,
-                        courseName: item.courseName,
-                        fileName: dl.fileName,
-                        url: item.url,
-                        driveUrl,
-                        extracted
-                      });
+                      for (const grpJid of lmsGroupTargets) {
+                        const sentDoc = await sendGroupDocument(grpJid, dl.buffer, {
+                          fileName: dl.fileName,
+                          mimetype: dl.mimetype,
+                          caption
+                        });
+                        recordSentLmsDoc(sentDoc?.key?.id, {
+                          courseId: item.courseId || '',
+                          title: item.title,
+                          courseName: item.courseName,
+                          fileName: dl.fileName,
+                          url: item.url,
+                          driveUrl,
+                          extracted
+                        });
+                        console.log(`[SCHEDULER] Mengirim file materi '${dl.fileName}' ke grup: ${grpJid}`);
+                      }
                       await integrationService.markLmsItemSeen(item, 1, driveUrl || null);
-                      console.log(`[SCHEDULER] Mengirim file materi '${dl.fileName}' ke grup: ${targetGroupJid}`);
                       continue;
                     }
 
@@ -260,7 +256,9 @@ export function startScheduler() {
                       maxWaMb: maxMb,
                       tooLargeForWa: true
                     });
-                    await sendGroupNotification(targetGroupJid, msgLarge, false);
+                    for (const grpJid of lmsGroupTargets) {
+                      await sendGroupNotification(grpJid, msgLarge, false);
+                    }
                     await integrationService.markLmsItemSeen(item, 1, driveUrl || null);
                     console.log(`[SCHEDULER] File '${dl.fileName}' (${(dl.sizeBytes / (1024 * 1024)).toFixed(1)} MB) > batas WA, link Drive dikirim ke grup.`);
                     continue;
@@ -277,7 +275,9 @@ export function startScheduler() {
                     activeLimitMb,
                     note
                   });
-                  await sendGroupNotification(targetGroupJid, msg, false);
+                  for (const grpJid of lmsGroupTargets) {
+                    await sendGroupNotification(grpJid, msg, false);
+                  }
                   await integrationService.markLmsItemSeen(item, 1);
                 } catch (dlErr) {
                   console.error(`[SCHEDULER] Gagal unduh/kirim file LMS '${item.title}':`, dlErr.message);
@@ -285,7 +285,9 @@ export function startScheduler() {
                     item,
                     lmsUrl: item.url
                   });
-                  await sendGroupNotification(targetGroupJid, msg, false);
+                  for (const grpJid of lmsGroupTargets) {
+                    await sendGroupNotification(grpJid, msg, false);
+                  }
                   await integrationService.markLmsItemSeen(item, 1);
                 }
               } else {
@@ -293,26 +295,40 @@ export function startScheduler() {
                   item,
                   lmsUrl: item.url
                 });
-                await sendGroupNotification(targetGroupJid, msg, false);
+                for (const grpJid of lmsGroupTargets) {
+                  await sendGroupNotification(grpJid, msg, false);
+                }
                 await integrationService.markLmsItemSeen(item, 1);
               }
             }
           }
         } catch (scanErr) {
           console.error('[SCHEDULER] Gagal memindai materi LMS:', scanErr.message);
-          if (adminJid) {
+          if (lmsAlertTargets.length > 0) {
             const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
             const alerted = await jadwalService.isReminderSent(0, 'lms_reauth_alert', todayStr);
             if (!alerted) {
-              await sendGroupNotification(adminJid, `*PERINGATAN INTEGRASI LMS*\nSesi LMS UNIKOM gagal diperbarui: ${scanErr.message}\nSilakan periksa di menu Integrasi pada dashboard.`, false);
-              await jadwalService.markReminderSent(0, 'lms_reauth_alert', todayStr);
+              const alertMsg = `*PERINGATAN INTEGRASI LMS*\nSesi LMS UNIKOM gagal diperbarui: ${scanErr.message}\nSilakan periksa di menu Integrasi pada dashboard.`;
+              let anySent = false;
+              for (const recipient of lmsAlertTargets) {
+                try {
+                  await sendPrivateMessage(recipient, alertMsg);
+                  anySent = true;
+                } catch (sendErr) {
+                  console.error(`[SCHEDULER] Gagal kirim alert LMS ke ${recipient}:`, sendErr.message);
+                }
+              }
+              if (anySent) {
+                await jadwalService.markReminderSent(0, 'lms_reauth_alert', todayStr);
+              }
             }
           }
         }
       }
 
-      // 2. Cek Gmail (UNSEEN & cocok filter keyword) -> kirim privat ke Admin pertama
-      if (adminJid) {
+      // 2. Cek Gmail (UNSEEN & cocok filter keyword) -> kirim privat ke penerima yang dicentang GMAIL di Kelola Pesan
+      const gmailTargets = await recipientService.getGmailRecipients();
+      if (gmailTargets.length > 0) {
         try {
           const gmailRes = await integrationService.fetchRecentGmail(messageService, { limit: 8, unseenOnly: true });
           if (gmailRes.connected && gmailRes.emails.length > 0) {
@@ -330,11 +346,21 @@ export function startScheduler() {
                 `- *${em.subject || '(Tanpa Subjek)'}*\n  Dari: ${em.from || '-'}\n  Waktu: ${em.date || '-'}`
               );
               const msg = `*NOTIFIKASI EMAIL GMAIL (PRIVAT ADMIN)*\n\n${lines.join('\n\n')}`;
-              await sendGroupNotification(adminJid, msg, false);
-              for (const { key } of newEmails) {
-                await jadwalService.markReminderSent(0, key, dedupDate);
+              let sentCount = 0;
+              for (const recipient of gmailTargets) {
+                try {
+                  await sendPrivateMessage(recipient, msg);
+                  sentCount++;
+                  console.log(`[SCHEDULER] Mengirim ${newEmails.length} notif Gmail ke: ${recipient}`);
+                } catch (sendErr) {
+                  console.error(`[SCHEDULER] Gagal kirim notif Gmail ke ${recipient}:`, sendErr.message);
+                }
               }
-              console.log(`[SCHEDULER] Mengirim ${newEmails.length} notif Gmail ke Admin: ${adminJid}`);
+              if (sentCount > 0) {
+                for (const { key } of newEmails) {
+                  await jadwalService.markReminderSent(0, key, dedupDate);
+                }
+              }
             }
           }
         } catch (gmailErr) {
