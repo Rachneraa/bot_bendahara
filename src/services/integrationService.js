@@ -608,34 +608,130 @@ function parseImapFetchBodies(rawBodyBuf) {
   return bodyMap;
 }
 
-export function isExcludedEmail(em = {}, excludeStr = DEFAULT_GMAIL_EXCLUDE_KEYWORDS) {
+export function parseKeywordList(rawValue = '', fallbackValue = '') {
+  if (Array.isArray(rawValue)) {
+    return rawValue.map(v => String(v || '').trim()).filter(Boolean);
+  }
+  const str = String(rawValue ?? '').trim();
+  if (!str) {
+    return fallbackValue ? parseKeywordList(fallbackValue, '') : [];
+  }
+  if (str.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(str);
+      if (Array.isArray(parsed)) {
+        return parsed.map(v => String(v || '').trim()).filter(Boolean);
+      }
+    } catch (_) {}
+  }
+  return str
+    .split(/[,\r\n]+/)
+    .map(k => k.trim())
+    .filter(Boolean);
+}
+
+export function serializeKeywordList(rawValue = []) {
+  const arr = parseKeywordList(rawValue, '');
+  const seen = new Set();
+  const unique = [];
+  for (const item of arr) {
+    const low = item.toLowerCase();
+    if (!seen.has(low)) {
+      seen.add(low);
+      unique.push(item);
+    }
+  }
+  return JSON.stringify(unique);
+}
+
+export function findExcludeMatch(em = {}, excludeRaw = DEFAULT_GMAIL_EXCLUDE_KEYWORDS) {
   const subj = String(em.subject || '').toLowerCase();
   const from = String(em.from || '').toLowerCase();
   const haystack = `${subj} ${from}`;
 
-  // Pengecualian bawaan untuk konfirmasi kehadiran perkuliahan UNIKOM
-  if (from.includes('donotreply@info.unikom.ac.id') && subj.includes('konfirmasi')) return true;
+  if (from.includes('donotreply@info.unikom.ac.id') && subj.includes('konfirmasi')) {
+    return 'konfirmasi (donotreply@info.unikom.ac.id)';
+  }
 
-  const excludes = String(excludeStr || '')
-    .split(',')
-    .map(k => k.trim().toLowerCase())
-    .filter(Boolean);
-
-  return excludes.some(kw => haystack.includes(kw));
+  const excludes = parseKeywordList(excludeRaw, '').map(k => k.toLowerCase());
+  return excludes.find(kw => haystack.includes(kw)) || null;
 }
 
-export function filterGmailEmails(emails = [], keywordsStr = '', excludeStr = DEFAULT_GMAIL_EXCLUDE_KEYWORDS) {
-  const keywords = String(keywordsStr || '')
-    .split(',')
-    .map(k => k.trim().toLowerCase())
-    .filter(Boolean);
+export function isExcludedEmail(em = {}, excludeRaw = DEFAULT_GMAIL_EXCLUDE_KEYWORDS) {
+  return Boolean(findExcludeMatch(em, excludeRaw));
+}
+
+export function filterGmailEmails(emails = [], keywordsRaw = '', excludeRaw = DEFAULT_GMAIL_EXCLUDE_KEYWORDS) {
+  const keywords = parseKeywordList(keywordsRaw, '').map(k => k.toLowerCase());
 
   return (emails || []).filter(em => {
-    if (isExcludedEmail(em, excludeStr)) return false;
+    if (isExcludedEmail(em, excludeRaw)) return false;
     if (keywords.length === 0) return true;
     const haystack = `${em.subject || ''} ${em.from || ''}`.toLowerCase();
     return keywords.some(kw => haystack.includes(kw));
   });
+}
+
+export async function diagnoseGmailFilter(messageService, { limit = 12, filterKeywords, excludeKeywords } = {}) {
+  const [userRaw, appPassRaw, savedFilter, savedExclude] = await Promise.all([
+    messageService.getSetting('gmail_user', ''),
+    messageService.getSetting('gmail_app_password', ''),
+    messageService.getSetting('gmail_filter_keywords', DEFAULT_GMAIL_FILTER_KEYWORDS),
+    messageService.getSetting('gmail_exclude_keywords', DEFAULT_GMAIL_EXCLUDE_KEYWORDS)
+  ]);
+
+  const user = String(userRaw || '').trim();
+  const appPass = String(appPassRaw || '').replace(/\s+/g, '');
+  if (!user || !appPass) {
+    throw new Error('Gmail belum terhubung. Atur Email & App Password di tab Gmail terlebih dahulu.');
+  }
+
+  const activeFilterRaw = filterKeywords !== undefined ? filterKeywords : savedFilter;
+  const activeExcludeRaw = excludeKeywords !== undefined ? excludeKeywords : savedExclude;
+  const filterList = parseKeywordList(activeFilterRaw, '').map(k => k.toLowerCase());
+
+  let passedCandidates = [];
+  const res = await runImapSession(user, appPass, {
+    searchCmd: 'UID SEARCH ALL',
+    limit,
+    pickBodyUids: (rawHeaderBuf) => {
+      const parsed = parseImapFetchHeaders(rawHeaderBuf);
+      passedCandidates = filterGmailEmails(parsed, activeFilterRaw, activeExcludeRaw);
+      return passedCandidates.slice(0, 8).map(e => e.uid);
+    }
+  });
+
+  const allHeaders = parseImapFetchHeaders(res.rawFetchBuf);
+  const bodyMap = parseImapFetchBodies(res.rawBodyBuf);
+
+  const passed = [];
+  const blocked = [];
+
+  for (const em of allHeaders) {
+    const excludeMatch = findExcludeMatch(em, activeExcludeRaw);
+    if (excludeMatch) {
+      blocked.push({ ...em, reason: `Diblokir aturan: "${excludeMatch}"` });
+      continue;
+    }
+
+    const haystack = `${em.subject || ''} ${em.from || ''}`.toLowerCase();
+    const matchedKw = filterList.length === 0
+      ? '(semua lolos — filter kosong)'
+      : filterList.find(kw => haystack.includes(kw));
+
+    if (!matchedKw) {
+      blocked.push({ ...em, reason: 'Tidak cocok kata kunci filter lolos' });
+      continue;
+    }
+
+    passed.push({
+      ...em,
+      matchedKeyword: matchedKw,
+      body: bodyMap.get(em.uid) || ''
+    });
+  }
+
+  return { connected: true, user, passed, blocked };
 }
 
 export async function fetchRecentGmail(messageService, { limit = 8, unseenOnly = false } = {}) {
@@ -739,7 +835,9 @@ export async function getIntegrationStatus(messageService) {
       connected: Boolean(gmailUser && gmailPass),
       user: gmailUser || '',
       keywords: gmailKeywords || DEFAULT_GMAIL_FILTER_KEYWORDS,
-      excludeKeywords: gmailExcludeKeywords || DEFAULT_GMAIL_EXCLUDE_KEYWORDS
+      excludeKeywords: gmailExcludeKeywords || DEFAULT_GMAIL_EXCLUDE_KEYWORDS,
+      keywordsList: parseKeywordList(gmailKeywords, DEFAULT_GMAIL_FILTER_KEYWORDS),
+      excludeKeywordsList: parseKeywordList(gmailExcludeKeywords, DEFAULT_GMAIL_EXCLUDE_KEYWORDS)
     },
     gdrive
   };
@@ -1524,8 +1622,11 @@ export default {
   getCombinedCourseMaterialsText,
   findLmsCourseMaterials,
   fetchUpcomingLmsEvents,
+  parseKeywordList,
+  serializeKeywordList,
   isExcludedEmail,
   filterGmailEmails,
   fetchRecentGmail,
+  diagnoseGmailFilter,
   getIntegrationStatus
 };

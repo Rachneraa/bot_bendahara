@@ -1691,6 +1691,18 @@ router.get('/ai/integrasi', requireAuth, (req, res) => {
   res.redirect('/integrasi' + (qs ? `?${qs}` : ''));
 });
 
+router.get('/integrasi/gmail/filter', requireAuth, async (req, res) => {
+  try {
+    const integrations = await integrationService.getIntegrationStatus(messageService);
+    res.render('gmail-filter', {
+      user: req.session.user,
+      integrations
+    });
+  } catch (err) {
+    res.status(500).send('Error loading halaman Filter Gmail: ' + err.message);
+  }
+});
+
 router.get(['/ai/integrasi/gdrive/auth', '/integrasi/gdrive/auth'], requireAuth, async (req, res) => {
   try {
     const cfg = await gdriveService.getGdriveConfig(messageService);
@@ -2071,10 +2083,10 @@ router.post('/api/ai/integrations', requireAuth, async (req, res) => {
         await messageService.setSetting('gmail_app_password', String(gmailAppPassword).replace(/\s+/g, ''));
       }
       if (gmailKeywords !== undefined) {
-        await messageService.setSetting('gmail_filter_keywords', String(gmailKeywords).trim());
+        await messageService.setSetting('gmail_filter_keywords', integrationService.serializeKeywordList(gmailKeywords));
       }
       if (gmailExcludeKeywords !== undefined) {
-        await messageService.setSetting('gmail_exclude_keywords', String(gmailExcludeKeywords).trim());
+        await messageService.setSetting('gmail_exclude_keywords', integrationService.serializeKeywordList(gmailExcludeKeywords));
       }
 
       if (
@@ -2098,6 +2110,44 @@ router.post('/api/ai/integrations', requireAuth, async (req, res) => {
 
     const integrations = await integrationService.getIntegrationStatus(messageService);
     res.json({ success: true, integrations });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/ai/integrations/gmail-filter', requireAuth, async (req, res) => {
+  try {
+    const { filterKeywords, excludeKeywords } = req.body || {};
+    await Promise.all([
+      messageService.setSetting('gmail_filter_keywords', integrationService.serializeKeywordList(filterKeywords || [])),
+      messageService.setSetting('gmail_exclude_keywords', integrationService.serializeKeywordList(excludeKeywords || []))
+    ]);
+    const integrations = await integrationService.getIntegrationStatus(messageService);
+    res.json({
+      success: true,
+      keywordsList: integrations.gmail.keywordsList,
+      excludeKeywordsList: integrations.gmail.excludeKeywordsList
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/api/ai/integrations/gmail-filter/test', requireAuth, async (req, res) => {
+  try {
+    const { filterKeywords, excludeKeywords, saveFirst } = req.body || {};
+    if (saveFirst) {
+      await Promise.all([
+        messageService.setSetting('gmail_filter_keywords', integrationService.serializeKeywordList(filterKeywords || [])),
+        messageService.setSetting('gmail_exclude_keywords', integrationService.serializeKeywordList(excludeKeywords || []))
+      ]);
+    }
+    const diag = await integrationService.diagnoseGmailFilter(messageService, {
+      limit: 12,
+      filterKeywords,
+      excludeKeywords
+    });
+    res.json({ success: true, ...diag });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }

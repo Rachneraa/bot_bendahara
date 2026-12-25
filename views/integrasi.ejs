@@ -293,7 +293,7 @@
     </div>
 
       <div class="integ-info-box is-purple">
-      Gunakan <strong>Google App Password (16 digit)</strong> (<code>imap.gmail.com:993</code>). Email baru yang cocok kata kunci filter (dan tidak cocok daftar blokir) diteruskan lengkap dengan isi teksnya ke kontak yang dicentang <strong>GMAIL</strong> di menu <a href="/pesan" style="color: #e9d5ff; text-decoration: underline;">Kelola Pesan</a>.
+      Gunakan <strong>Google App Password (16 digit)</strong> (<code>imap.gmail.com:993</code>). Email baru yang lolos aturan filter diteruskan lengkap dengan isi teksnya ke kontak yang dicentang <strong>GMAIL</strong> di menu <a href="/pesan" style="color: #e9d5ff; text-decoration: underline;">Kelola Pesan</a>.
     </div>
 
     <form onsubmit="saveGmailIntegration(event)">
@@ -308,23 +308,13 @@
         </div>
       </div>
 
-      <div class="form-group">
-        <label for="integGmailKeywords">Filter Kata Kunci Lolos (pisahkan dengan koma)</label>
-        <input type="text" id="integGmailKeywords" value="<%= gm.keywords || 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai' %>">
-      </div>
-
-      <div class="form-group">
-        <label for="integGmailExclude">Kata Kunci / Pengirim Diblokir — Jangan Kirim (pisahkan dengan koma)</label>
-        <input type="text" id="integGmailExclude" value="<%= gm.excludeKeywords || '' %>" placeholder="konfirmasi perkuliahan,lms-noreply@info.unikom.ac.id,[lms unikom auto email],aduan,sosialisasi,wi-fi">
-        <small style="color: var(--text-dim); margin-top: 4px; display: block;">
-          Email yang subjek atau pengirimnya mengandung kata di atas akan dilewati otomatis meskipun lolos filter kata kunci.
-        </small>
-      </div>
-
       <div class="integ-actions">
         <button type="submit" class="btn btn-primary btn-sm" id="btnSaveGmail">
           <svg class="ic"><use href="#ic-save"/></svg> Simpan Pengaturan Gmail
         </button>
+        <a href="/integrasi/gmail/filter" class="btn btn-secondary btn-sm">
+          <svg class="ic"><use href="#ic-list"/></svg> Filter Kata
+        </a>
         <button type="button" onclick="testIntegration('gmail')" class="btn btn-secondary btn-sm" id="btnTestGmail">
           <svg class="ic"><use href="#ic-refresh"/></svg> Tes Koneksi Gmail
         </button>
@@ -574,9 +564,7 @@
 
     const payload = {
       gmailUser: document.getElementById('integGmailUser').value.trim(),
-      gmailAppPassword: document.getElementById('integGmailPass').value.trim(),
-      gmailKeywords: document.getElementById('integGmailKeywords').value.trim(),
-      gmailExcludeKeywords: document.getElementById('integGmailExclude').value.trim()
+      gmailAppPassword: document.getElementById('integGmailPass').value.trim()
     };
 
     try {

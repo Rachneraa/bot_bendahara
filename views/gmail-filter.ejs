@@ -1,0 +1,273 @@
+<%- include('layout/header', { pageTitle: 'Filter Kata Gmail', pageDesc: 'Atur kata kunci lolos dan daftar blokir email Gmail per baris' }) %>
+
+<%
+  const gm = (typeof integrations !== 'undefined' && integrations && integrations.gmail) ? integrations.gmail : {};
+  const allowList = Array.isArray(gm.keywordsList) ? gm.keywordsList : [];
+  const blockList = Array.isArray(gm.excludeKeywordsList) ? gm.excludeKeywordsList : [];
+%>
+
+<div class="gmail-filter-topbar">
+  <div class="gmail-breadcrumb">
+    <a href="/integrasi">Integrasi</a>
+    <span>›</span>
+    <a href="/integrasi?tab=gmail">Gmail</a>
+    <span>›</span>
+    <strong style="color: #fff;">Filter</strong>
+    <span class="badge <%= gm.connected ? 'badge-connected' : 'badge-disconnected' %>" style="margin-left: 8px;">
+      <span class="status-dot"></span>
+      <%= gm.connected ? gm.user : 'Belum Terhubung' %>
+    </span>
+  </div>
+
+  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+    <a href="/integrasi?tab=gmail" class="btn btn-secondary btn-sm">
+      ← Kembali ke Gmail
+    </a>
+    <button type="button" class="btn btn-secondary btn-sm" id="btnTestGmailFilter" onclick="saveAndTestGmailFilter()">
+      <svg class="ic"><use href="#ic-refresh"/></svg> Simpan &amp; Tes Filter ke Gmail
+    </button>
+    <button type="button" class="btn btn-primary btn-sm" id="btnSaveGmailFilter" onclick="saveGmailFilter()">
+      <svg class="ic"><use href="#ic-save"/></svg> Simpan Filter
+    </button>
+  </div>
+</div>
+
+<div class="integ-info-box is-purple" style="margin-bottom: 18px;">
+  Setiap kotak di bawah mewakili <strong>1 kata kunci, alamat pengirim, atau subjek penuh</strong> (aman meskipun subjek email mengandung koma).
+  <strong>Daftar Blokir</strong> di sebelah kanan diprioritaskan lebih dulu sebelum <strong>Filter Lolos</strong>.
+</div>
+
+<div class="gmail-filter-grid">
+  <!-- Panel Kiri: Filter Kata Kunci Lolos -->
+  <div class="glass-card" style="padding: 20px;">
+    <div class="card-header">
+      <div class="card-title" style="color: #86efac;">
+        <svg class="ic"><use href="#ic-check-circle"/></svg> Filter Kata Kunci Lolos
+      </div>
+      <span class="pesan-pill"><strong id="countAllow"><%= allowList.length %></strong> aturan</span>
+    </div>
+    <p class="text-muted text-sm" style="margin-top: 4px;">
+      Email dikirim jika subjek atau pengirimnya cocok salah satu aturan di bawah (kosongkan semua jika ingin meloloskan semua email).
+    </p>
+
+    <div class="gmail-filter-list" id="allowListContainer"></div>
+
+    <div class="gmail-filter-panel-foot">
+      <button type="button" class="btn btn-secondary btn-sm" onclick="addKeywordRow('allow', '')">
+        <svg class="ic"><use href="#ic-plus"/></svg> Tambah Kata Kunci
+      </button>
+    </div>
+  </div>
+
+  <!-- Panel Kanan: Daftar Blokir -->
+  <div class="glass-card" style="padding: 20px;">
+    <div class="card-header">
+      <div class="card-title" style="color: #fca5a5;">
+        <svg class="ic"><use href="#ic-ban"/></svg> Daftar Blokir (Jangan Kirim)
+      </div>
+      <span class="pesan-pill"><strong id="countBlock"><%= blockList.length %></strong> aturan</span>
+    </div>
+    <p class="text-muted text-sm" style="margin-top: 4px;">
+      Email yang subjek atau pengirimnya mengandung salah satu teks di bawah akan dilewati otomatis.
+    </p>
+
+    <div class="gmail-filter-list" id="blockListContainer"></div>
+
+    <div class="gmail-filter-panel-foot">
+      <button type="button" class="btn btn-secondary btn-sm" onclick="addKeywordRow('block', '')">
+        <svg class="ic"><use href="#ic-plus"/></svg> Tambah Blokir
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Hasil Uji Filter Live -->
+<div class="glass-card" id="gmailFilterDiagCard" style="display: none; margin-top: 20px; padding: 20px;">
+  <div class="card-header">
+    <div class="card-title"><svg class="ic"><use href="#ic-mail"/></svg> Hasil Uji Filter pada Email Terbaru</div>
+    <span class="text-muted text-sm" id="gmailFilterDiagSummary"></span>
+  </div>
+  <div class="gmail-diag-grid" id="gmailFilterDiagGrid"></div>
+</div>
+
+<div class="integ-toast" id="filterToast" role="status" aria-live="polite"></div>
+
+<script>
+  let allowItems = <%- JSON.stringify(allowList) %>;
+  let blockItems = <%- JSON.stringify(blockList) %>;
+
+  function showFilterToast(msg, isError = false) {
+    const el = document.getElementById('filterToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'integ-toast show ' + (isError ? 'is-error' : 'is-success');
+    clearTimeout(window.__filterToastTimer);
+    window.__filterToastTimer = setTimeout(() => {
+      el.classList.remove('show');
+    }, 3600);
+  }
+
+  function escHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function collectList(kind) {
+    const container = document.getElementById(kind === 'allow' ? 'allowListContainer' : 'blockListContainer');
+    return Array.from(container.querySelectorAll('input'))
+      .map(inp => inp.value.trim())
+      .filter(Boolean);
+  }
+
+  function syncCounters() {
+    document.getElementById('countAllow').textContent = collectList('allow').length;
+    document.getElementById('countBlock').textContent = collectList('block').length;
+  }
+
+  function renderList(kind) {
+    const items = kind === 'allow' ? allowItems : blockItems;
+    const container = document.getElementById(kind === 'allow' ? 'allowListContainer' : 'blockListContainer');
+    const placeholder = kind === 'allow'
+      ? 'Contoh: kuliah, ujian, atau subjek tertentu'
+      : 'Contoh: Konfirmasi Perkuliahan atau email pengirim';
+
+    if (!items.length) {
+      container.innerHTML = '<div class="text-muted text-sm" style="padding: 10px 0;">Belum ada aturan. Klik tombol Tambah di bawah untuk mengisi.</div>';
+      syncCounters();
+      return;
+    }
+
+    container.innerHTML = items.map((val, idx) => `
+      <div class="gmail-filter-row">
+        <input type="text" value="${escHtml(val)}" placeholder="${placeholder}" oninput="updateItem('${kind}', ${idx}, this.value)">
+        <button type="button" class="pesan-icon-btn is-danger" title="Hapus baris ini" onclick="removeKeywordRow('${kind}', ${idx})">
+          <svg class="ic"><use href="#ic-x"/></svg>
+        </button>
+      </div>
+    `).join('');
+    syncCounters();
+  }
+
+  function updateItem(kind, idx, val) {
+    const arr = kind === 'allow' ? allowItems : blockItems;
+    arr[idx] = val;
+    syncCounters();
+  }
+
+  function addKeywordRow(kind, initialVal = '') {
+    const arr = kind === 'allow' ? allowItems : blockItems;
+    arr.push(initialVal);
+    renderList(kind);
+    const container = document.getElementById(kind === 'allow' ? 'allowListContainer' : 'blockListContainer');
+    const inputs = container.querySelectorAll('input');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  }
+
+  function removeKeywordRow(kind, idx) {
+    const arr = kind === 'allow' ? allowItems : blockItems;
+    arr.splice(idx, 1);
+    renderList(kind);
+  }
+
+  async function saveGmailFilter() {
+    const btn = document.getElementById('btnSaveGmailFilter');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan...';
+
+    const filterKeywords = collectList('allow');
+    const excludeKeywords = collectList('block');
+
+    try {
+      const resp = await fetch('/api/ai/integrations/gmail-filter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filterKeywords, excludeKeywords })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) throw new Error(data.message || 'Gagal menyimpan filter');
+      allowItems = data.keywordsList || filterKeywords;
+      blockItems = data.excludeKeywordsList || excludeKeywords;
+      renderList('allow');
+      renderList('block');
+      showFilterToast('Aturan filter Gmail berhasil disimpan.');
+    } catch (err) {
+      showFilterToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  async function saveAndTestGmailFilter() {
+    const btn = document.getElementById('btnTestGmailFilter');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Menguji...';
+
+    const filterKeywords = collectList('allow');
+    const excludeKeywords = collectList('block');
+
+    try {
+      const resp = await fetch('/api/ai/integrations/gmail-filter/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filterKeywords, excludeKeywords, saveFirst: true })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) throw new Error(data.message || 'Gagal menguji filter Gmail');
+
+      allowItems = filterKeywords;
+      blockItems = excludeKeywords;
+      renderList('allow');
+      renderList('block');
+
+      const card = document.getElementById('gmailFilterDiagCard');
+      const summary = document.getElementById('gmailFilterDiagSummary');
+      const grid = document.getElementById('gmailFilterDiagGrid');
+      const passed = data.passed || [];
+      const blocked = data.blocked || [];
+
+      summary.textContent = `${passed.length} lolos · ${blocked.length} diblokir (${data.user})`;
+      grid.innerHTML = `
+        <div class="gmail-diag-box">
+          <div style="font-weight: 700; color: #86efac; font-size: 0.9rem;">Email Lolos &amp; Akan Dikirim (${passed.length})</div>
+          ${passed.length === 0 ? '<div class="text-muted text-sm" style="margin-top: 8px;">Tidak ada email yang lolos dari 12 email terbaru.</div>' : passed.map(em => `
+            <div class="gmail-diag-item">
+              <div style="font-weight: 600; font-size: 0.86rem;">${escHtml(em.subject)}</div>
+              <div class="text-muted text-sm" style="margin-top: 2px;">Dari: ${escHtml(em.from)}</div>
+              <div style="font-size: 0.75rem; color: #86efac; margin-top: 4px;">Cocok kata kunci: <code>${escHtml(em.matchedKeyword)}</code></div>
+              ${em.body ? `<div class="text-muted text-sm" style="margin-top: 6px; white-space: pre-line; max-height: 110px; overflow: hidden;">${escHtml(em.body.slice(0, 240))}${em.body.length > 240 ? '...' : ''}</div>` : ''}
+            </div>
+          `).join('')}
+        </div>
+        <div class="gmail-diag-box">
+          <div style="font-weight: 700; color: #fca5a5; font-size: 0.9rem;">Email Diblokir — Tidak Dikirim (${blocked.length})</div>
+          ${blocked.length === 0 ? '<div class="text-muted text-sm" style="margin-top: 8px;">Tidak ada email terblokir dari 12 email terbaru.</div>' : blocked.map(em => `
+            <div class="gmail-diag-item">
+              <div style="font-weight: 600; font-size: 0.86rem;">${escHtml(em.subject)}</div>
+              <div class="text-muted text-sm" style="margin-top: 2px;">Dari: ${escHtml(em.from)}</div>
+              <div style="font-size: 0.75rem; color: #fca5a5; margin-top: 4px;">${escHtml(em.reason)}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      card.style.display = 'block';
+      showFilterToast('Filter disimpan & diuji pada email Gmail terbaru.');
+    } catch (err) {
+      showFilterToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  renderList('allow');
+  renderList('block');
+</script>
+
+<%- include('layout/footer') %>
