@@ -2869,7 +2869,7 @@ export async function handlePanCommand(rawText, messageInfo, reply, isAdmin = fa
   const { cleanText: afterExams, exams } = aiService.extractExamsFromResponse(rawReply);
   const { cleanText: finalText, schedules } = aiService.extractSchedulesFromResponse(afterExams);
 
-  const textToSend = finalText || '✅ Pembacaan selesai.';
+  const textToSend = formatter.formatMarkdownToWhatsApp(finalText || '✅ Pembacaan selesai.');
   const sentMsg = await reply(textToSend);
 
   let savedAsLmsList = false;
@@ -3185,7 +3185,8 @@ export async function handleMaterialQuestionReply(sock, messageInfo, stanzaId) {
     attachment: imageAttachment || (prevHistory.length === 0 ? ext.attachment : null) || null
   });
 
-  const sentReply = await reply(answer);
+  const formattedAnswer = formatter.formatMarkdownToWhatsApp(answer);
+  const sentReply = await reply(formattedAnswer);
 
   // Simpan balasan AI ke recentLmsDocs agar mahasiswa bisa terus multi-reply panjang ke bawah
   if (sentReply?.key?.id) {

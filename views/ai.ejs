@@ -1,4 +1,6 @@
 <%- include('layout/header', { pageTitle: 'Asisten AI (Beta)', pageDesc: 'Buat jadwal UTS/UAS atau tanyakan pelajaran hari ini bersama AI (hanya tersedia di web)' }) %>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
 
 <%
   const curProvider = (aiConfig && aiConfig.provider) ? aiConfig.provider : 'gemini';
@@ -95,7 +97,16 @@
             <% if (m.attachment_name) { %>
               <span class="ai-attach-badge"><svg class="ic"><use href="#ic-file-text"/></svg> <%= m.attachment_name %></span>
             <% } %>
-            <div class="ai-bubble"><%= m.content %></div>
+            <% if (m.role === 'assistant') { %>
+              <div class="ai-bubble ai-md" data-raw="<%= m.content %>"><%= m.content %></div>
+              <div class="ai-msg-actions">
+                <button type="button" class="ai-copy-btn" onclick="copyAiMessage(this)">
+                  <svg class="ic"><use href="#ic-copy"/></svg> Salin Jawaban
+                </button>
+              </div>
+            <% } else { %>
+              <div class="ai-bubble"><%= m.content %></div>
+            <% } %>
             <% if (m.role === 'assistant' && Array.isArray(m.extractedExams) && m.extractedExams.length > 0) { %>
               <div class="ai-exam-card" data-exams='<%- JSON.stringify(m.extractedExams) %>'>
                 <div class="ai-exam-card-head">
@@ -414,7 +425,210 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function renderLatexExpr(expr, displayMode) {
+    const cleanExpr = String(expr || '').trim();
+    if (window.katex && typeof window.katex.renderToString === 'function') {
+      try {
+        return window.katex.renderToString(cleanExpr, {
+          displayMode: Boolean(displayMode),
+          throwOnError: false,
+          strict: false
+        });
+      } catch (_) {}
+    }
+    const safe = escapeHtml(cleanExpr);
+    return displayMode
+      ? `<div class="ai-math-block"><span class="ai-math-fallback">${safe}</span></div>`
+      : `<span class="ai-math-fallback">${safe}</span>`;
+  }
+
+  function formatInlineMarkdown(escapedLine) {
+    let s = escapedLine;
+    // Link [teks](https://...)
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    // Bold **...** & __...__
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+    // Italic *...* & _..._
+    s = s.replace(/(^|[^\w*])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>');
+    s = s.replace(/(^|[^\w_])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>');
+    // Strikethrough ~~...~~
+    s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    return s;
+  }
+
+  function renderAiMarkdown(rawText) {
+    let text = String(rawText || '').replace(/\r\n/g, '\n');
+    const tokens = [];
+    const putToken = (html) => {
+      const idx = tokens.length;
+      tokens.push(html);
+      return `@@MD_TOK_${idx}@@`;
+    };
+
+    // 1. Blok kode ```lang ... ```
+    text = text.replace(/```([a-zA-Z0-9_-]*)[ \t]*\n([\s\S]*?)```/g, (_, lang, code) => {
+      const label = escapeHtml(lang || 'kode');
+      const safeCode = escapeHtml(code.replace(/\n$/, ''));
+      return putToken(
+        `<div class="ai-code-block">` +
+        `<div class="ai-code-head"><span>${label}</span><button type="button" class="ai-copy-btn" onclick="copyCodeBlock(this)"><svg class="ic"><use href="#ic-copy"/></svg> Salin</button></div>` +
+        `<pre><code>${safeCode}</code></pre></div>`
+      );
+    });
+
+    // 2. Display math $$...$$ dan \[...\]
+    text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => putToken(`<div class="ai-math-block">${renderLatexExpr(expr, true)}</div>`));
+    text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => putToken(`<div class="ai-math-block">${renderLatexExpr(expr, true)}</div>`));
+
+    // 3. Inline code `...`
+    text = text.replace(/`([^`\n]+)`/g, (_, code) => putToken(`<code>${escapeHtml(code)}</code>`));
+
+    // 4. Inline math $...$ dan \(...\)
+    text = text.replace(/\\\((.+?)\\\)/g, (_, expr) => putToken(renderLatexExpr(expr, false)));
+    text = text.replace(/(^|[^\\$])\$([^\s$][^$\n]*?[^\s$]|[^\s$])\$/g, (m, pre, expr) => `${pre}${putToken(renderLatexExpr(expr, false))}`);
+
+    // 5. Escape HTML sisa teks
+    const safeLines = escapeHtml(text).split('\n');
+    const htmlParts = [];
+    let i = 0;
+
+    const isTableSep = (ln) => /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(ln);
+    const splitTableCells = (ln) => ln.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+
+    while (i < safeLines.length) {
+      const line = safeLines[i];
+      const trimmed = line.trim();
+
+      if (!trimmed) {
+        i++;
+        continue;
+      }
+
+      // Placeholder blok berdiri sendiri (kode / math block)
+      const tokOnly = trimmed.match(/^@@MD_TOK_(\d+)@@$/);
+      if (tokOnly && tokens[Number(tokOnly[1])]?.startsWith('<div ')) {
+        htmlParts.push(tokens[Number(tokOnly[1])]);
+        i++;
+        continue;
+      }
+
+      // Heading
+      const hMatch = line.match(/^\s*(#{1,4})\s+(.+)$/);
+      if (hMatch) {
+        const level = Math.min(4, hMatch[1].length);
+        htmlParts.push(`<h${level}>${formatInlineMarkdown(hMatch[2].trim())}</h${level}>`);
+        i++;
+        continue;
+      }
+
+      // Horizontal rule
+      if (/^\s*(?:-{3,}|_{3,}|\*{3,})\s*$/.test(line)) {
+        htmlParts.push('<hr>');
+        i++;
+        continue;
+      }
+
+      // Tabel Markdown
+      if (/^\s*\|.+\|\s*$/.test(line) && i + 1 < safeLines.length && isTableSep(safeLines[i + 1])) {
+        const headers = splitTableCells(line);
+        i += 2;
+        const bodyRows = [];
+        while (i < safeLines.length && /^\s*\|.+\|\s*$/.test(safeLines[i])) {
+          bodyRows.push(splitTableCells(safeLines[i]));
+          i++;
+        }
+        htmlParts.push(
+          `<div class="ai-table-wrap"><table><thead><tr>${headers.map(h => `<th>${formatInlineMarkdown(h)}</th>`).join('')}</tr></thead><tbody>` +
+          bodyRows.map(r => `<tr>${r.map(c => `<td>${formatInlineMarkdown(c)}</td>`).join('')}</tr>`).join('') +
+          `</tbody></table></div>`
+        );
+        continue;
+      }
+
+      // Blockquote
+      if (/^\s*&gt;\s?/.test(line)) {
+        const bqLines = [];
+        while (i < safeLines.length && /^\s*&gt;\s?/.test(safeLines[i])) {
+          bqLines.push(formatInlineMarkdown(safeLines[i].replace(/^\s*&gt;\s?/, '')));
+          i++;
+        }
+        htmlParts.push(`<blockquote>${bqLines.join('<br>')}</blockquote>`);
+        continue;
+      }
+
+      // Unordered list
+      if (/^\s*[-*]\s+/.test(line)) {
+        const items = [];
+        while (i < safeLines.length && /^\s*[-*]\s+/.test(safeLines[i])) {
+          items.push(`<li>${formatInlineMarkdown(safeLines[i].replace(/^\s*[-*]\s+/, ''))}</li>`);
+          i++;
+        }
+        htmlParts.push(`<ul>${items.join('')}</ul>`);
+        continue;
+      }
+
+      // Ordered list
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const items = [];
+        while (i < safeLines.length && /^\s*\d+\.\s+/.test(safeLines[i])) {
+          items.push(`<li>${formatInlineMarkdown(safeLines[i].replace(/^\s*\d+\.\s+/, ''))}</li>`);
+          i++;
+        }
+        htmlParts.push(`<ol>${items.join('')}</ol>`);
+        continue;
+      }
+
+      // Paragraf biasa
+      const pLines = [];
+      while (
+        i < safeLines.length &&
+        safeLines[i].trim() &&
+        !/^\s*(#{1,4}\s+|[-*]\s+|\d+\.\s+|&gt;\s?|(?:-{3,}|_{3,}|\*{3,})\s*$)/.test(safeLines[i]) &&
+        !/^\s*\|.+\|\s*$/.test(safeLines[i]) &&
+        !/^\s*@@MD_TOK_(\d+)@@\s*$/.test(safeLines[i])
+      ) {
+        pLines.push(formatInlineMarkdown(safeLines[i]));
+        i++;
+      }
+      if (pLines.length > 0) {
+        htmlParts.push(`<p>${pLines.join('<br>')}</p>`);
+      }
+    }
+
+    let finalHtml = htmlParts.join('');
+    finalHtml = finalHtml.replace(/@@MD_TOK_(\d+)@@/g, (_, idx) => tokens[Number(idx)] || '');
+    return finalHtml;
+  }
+
+  async function copyTextWithFeedback(btn, text) {
+    const origHtml = btn.innerHTML;
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.innerHTML = '<svg class="ic"><use href="#ic-check"/></svg> Tersalin';
+      setTimeout(() => { btn.innerHTML = origHtml; }, 1600);
+    } catch (_) {}
+  }
+
+  function copyCodeBlock(btn) {
+    const pre = btn.closest('.ai-code-block')?.querySelector('pre code');
+    if (pre) copyTextWithFeedback(btn, pre.textContent || '');
+  }
+
+  function copyAiMessage(btn) {
+    const bubble = btn.closest('.ai-msg')?.querySelector('.ai-bubble');
+    const raw = bubble?.dataset?.raw || bubble?.textContent || '';
+    copyTextWithFeedback(btn, raw);
+  }
+
+  function renderAllExistingAssistantBubbles() {
+    document.querySelectorAll('.ai-msg.is-assistant .ai-bubble[data-raw]').forEach(el => {
+      el.innerHTML = renderAiMarkdown(el.dataset.raw || '');
+    });
   }
 
   function appendChatMessage(msg) {
@@ -429,7 +643,12 @@
     if (msg.attachment_name) {
       html += `<span class="ai-attach-badge"><svg class="ic"><use href="#ic-file-text"/></svg> ${escapeHtml(msg.attachment_name)}</span>`;
     }
-    html += `<div class="ai-bubble">${escapeHtml(msg.content)}</div>`;
+    if (msg.role === 'assistant') {
+      html += `<div class="ai-bubble ai-md">${renderAiMarkdown(msg.content)}</div>`;
+      html += `<div class="ai-msg-actions"><button type="button" class="ai-copy-btn" onclick="copyAiMessage(this)"><svg class="ic"><use href="#ic-copy"/></svg> Salin Jawaban</button></div>`;
+    } else {
+      html += `<div class="ai-bubble">${escapeHtml(msg.content)}</div>`;
+    }
 
     if (msg.role === 'assistant' && Array.isArray(msg.extractedExams) && msg.extractedExams.length > 0) {
       const rows = msg.extractedExams.map(ex => `
@@ -461,6 +680,10 @@
     }
 
     wrap.innerHTML = html;
+    if (msg.role === 'assistant') {
+      const b = wrap.querySelector('.ai-bubble');
+      if (b) b.dataset.raw = msg.content || '';
+    }
     body.appendChild(wrap);
     body.scrollTop = body.scrollHeight;
   }
@@ -658,6 +881,9 @@
       btn.disabled = false;
     }
   }
+
+  renderAllExistingAssistantBubbles();
+  window.addEventListener('load', renderAllExistingAssistantBubbles);
 </script>
 
 <%- include('layout/footer') %>

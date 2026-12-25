@@ -178,6 +178,105 @@ export function parseMonthInput(input) {
   return new Date().getMonth() + 1;
 }
 
+/**
+ * Mengonversi output Markdown AI menjadi format teks native WhatsApp yang rapi:
+ * - Heading (#/##/###) -> *Judul*
+ * - **tebal** / __tebal__ -> *tebal*
+ * - [teks](url) -> teks (url)
+ * - Bullet (- / *) -> •
+ * - Tabel Markdown -> baris rapi tanpa pemisah |---|
+ * Blok kode (```...```) dan inline code (`...`) tetap dipertahankan.
+ */
+export function formatMarkdownToWhatsApp(rawText = '') {
+  if (!rawText || typeof rawText !== 'string') return '';
+
+  const codeBlocks = [];
+  let text = rawText.replace(/```[^\n]*\n([\s\S]*?)```/g, (_, code) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push('```\n' + code.trimEnd() + '\n```');
+    return `@@WA_CODEBLOCK_${idx}@@`;
+  });
+
+  const inlineCodes = [];
+  text = text.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = inlineCodes.length;
+    inlineCodes.push('`' + code + '`');
+    return `@@WA_INLINECODE_${idx}@@`;
+  });
+
+  // Konversi LaTeX delimiter umum agar lebih bersih dibaca di WA
+  text = text
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, eq) => eq.trim())
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, eq) => eq.trim())
+    .replace(/\\\((.+?)\\\)/g, (_, eq) => eq.trim());
+
+  const lines = text.split(/\r?\n/);
+  const outLines = [];
+
+  for (const rawLine of lines) {
+    let line = rawLine;
+
+    // Abaikan garis pemisah tabel Markdown |---|---|
+    if (/^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(line)) {
+      continue;
+    }
+
+    // Baris tabel | a | b | -> • a — b
+    if (/^\s*\|.+\|\s*$/.test(line)) {
+      const cells = line
+        .trim()
+        .replace(/^\|/, '')
+        .replace(/\|$/, '')
+        .split('|')
+        .map(c => c.trim())
+        .filter(Boolean);
+      if (cells.length > 0) {
+        outLines.push(`• ${cells.join(' — ')}`);
+      }
+      continue;
+    }
+
+    // Garis horizontal --- / *** / ___
+    if (/^\s*(?:-{3,}|_{3,}|\*{3,})\s*$/.test(line)) {
+      outLines.push('━━━━━━━━━━━━━━━');
+      continue;
+    }
+
+    // Heading # / ## / ### -> *Heading*
+    const hMatch = line.match(/^\s*#{1,6}\s+(.+)$/);
+    if (hMatch) {
+      const headingText = hMatch[1].replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').trim();
+      outLines.push(`*${headingText}*`);
+      continue;
+    }
+
+    // Blockquote > teks
+    const bqMatch = line.match(/^\s*>\s?(.*)$/);
+    if (bqMatch) {
+      line = `_${bqMatch[1].trim()}_`;
+    }
+
+    // Bullet list - item / * item (bukan **bold**)
+    line = line.replace(/^(\s*)[-*]\s+(.+)$/, '$1• $2');
+
+    // Link [teks](url) -> teks (url)
+    line = line.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)');
+
+    // Bold **...** dan __...__ -> *...*
+    line = line.replace(/\*\*([^*\n]+)\*\*/g, '*$1*');
+    line = line.replace(/__([^_\n]+)__/g, '*$1*');
+
+    outLines.push(line);
+  }
+
+  let result = outLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+
+  result = result.replace(/@@WA_INLINECODE_(\d+)@@/g, (_, idx) => inlineCodes[Number(idx)] || '');
+  result = result.replace(/@@WA_CODEBLOCK_(\d+)@@/g, (_, idx) => codeBlocks[Number(idx)] || '');
+
+  return result;
+}
+
 export default {
   formatRupiah,
   formatTime,
@@ -187,5 +286,6 @@ export default {
   formatDateIndo,
   parseAmount,
   parseKasEntries,
-  parseMonthInput
+  parseMonthInput,
+  formatMarkdownToWhatsApp
 };
