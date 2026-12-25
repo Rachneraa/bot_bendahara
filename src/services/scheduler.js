@@ -342,22 +342,26 @@ export function startScheduler() {
             }
 
             if (newEmails.length > 0) {
-              const lines = newEmails.map(({ em }) =>
-                `- *${em.subject || '(Tanpa Subjek)'}*\n  Dari: ${em.from || '-'}\n  Waktu: ${em.date || '-'}`
-              );
-              const msg = `*NOTIFIKASI EMAIL GMAIL (PRIVAT ADMIN)*\n\n${lines.join('\n\n')}`;
-              let sentCount = 0;
-              for (const recipient of gmailTargets) {
-                try {
-                  await sendPrivateMessage(recipient, msg);
-                  sentCount++;
-                  console.log(`[SCHEDULER] Mengirim ${newEmails.length} notif Gmail ke: ${recipient}`);
-                } catch (sendErr) {
-                  console.error(`[SCHEDULER] Gagal kirim notif Gmail ke ${recipient}:`, sendErr.message);
+              for (const { em, key } of newEmails) {
+                const bodyText = em.body ? `\n\n📝 *Isi Email:*\n${em.body}` : '';
+                const msg =
+                  `📧 *NOTIFIKASI EMAIL GMAIL*\n\n` +
+                  `📌 *${em.subject || '(Tanpa Subjek)'}*\n` +
+                  `👤 *Dari:* ${em.from || '-'}\n` +
+                  `🕒 *Waktu:* ${em.date || '-'}` +
+                  `${bodyText}`;
+
+                let sentCount = 0;
+                for (const recipient of gmailTargets) {
+                  try {
+                    await sendPrivateMessage(recipient, msg);
+                    sentCount++;
+                    console.log(`[SCHEDULER] Mengirim notif Gmail (${key}) ke: ${recipient}`);
+                  } catch (sendErr) {
+                    console.error(`[SCHEDULER] Gagal kirim notif Gmail (${key}) ke ${recipient}:`, sendErr.message);
+                  }
                 }
-              }
-              if (sentCount > 0) {
-                for (const { key } of newEmails) {
+                if (sentCount > 0) {
                   await jadwalService.markReminderSent(0, key, dedupDate);
                 }
               }

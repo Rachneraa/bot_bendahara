@@ -274,8 +274,22 @@ export async function fetchUpcomingLmsEvents(messageService) {
   return { connected: false, source: null, fullName: '', events: [] };
 }
 
+export const DEFAULT_GMAIL_FILTER_KEYWORDS = 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai';
+export const DEFAULT_GMAIL_EXCLUDE_KEYWORDS = [
+  'konfirmasi perkuliahan',
+  'lms-noreply@info.unikom.ac.id',
+  '[lms unikom auto email]',
+  'submission confirmation',
+  'you have submitted',
+  'aduan',
+  'sosialisasi',
+  'wi-fi',
+  'forms-receipts-noreply@google.com'
+].join(',');
+
 /**
  * Lightweight zero-dependency TLS IMAP client for Gmail
+ * Mendukung 2-tahap fetch: header dulu -> filter -> ambil body (BODY.PEEK) hanya untuk email yang lolos.
  */
 function runImapSession(user, password, commandBuilder) {
   return new Promise((resolve, reject) => {
@@ -285,14 +299,14 @@ function runImapSession(user, password, commandBuilder) {
       servername: 'imap.gmail.com'
     });
 
-    let buffer = '';
+    let rawBuf = Buffer.alloc(0);
     let state = 'GREETING';
     let currentTag = '';
     const results = {};
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(new Error('Koneksi IMAP Gmail timeout (12 detik).'));
-    }, 12000);
+      reject(new Error('Koneksi IMAP Gmail timeout (18 detik).'));
+    }, 18000);
 
     function cleanup(err, val) {
       clearTimeout(timer);
@@ -303,7 +317,7 @@ function runImapSession(user, password, commandBuilder) {
 
     function send(tag, cmd) {
       currentTag = tag;
-      buffer = '';
+      rawBuf = Buffer.alloc(0);
       socket.write(`${tag} ${cmd}\r\n`);
     }
 
@@ -312,11 +326,12 @@ function runImapSession(user, password, commandBuilder) {
     socket.on('error', (err) => cleanup(err));
 
     socket.on('data', (chunk) => {
-      buffer += chunk.toString('utf8');
+      rawBuf = Buffer.concat([rawBuf, chunk]);
+      const bufferStr = rawBuf.toString('utf8');
 
       if (state === 'GREETING') {
-        if (buffer.includes('\r\n')) {
-          if (!buffer.startsWith('* OK')) {
+        if (bufferStr.includes('\r\n')) {
+          if (!bufferStr.startsWith('* OK')) {
             return cleanup(new Error('Server IMAP Gmail tidak merespons OK.'));
           }
           state = 'LOGIN';
@@ -326,7 +341,7 @@ function runImapSession(user, password, commandBuilder) {
       }
 
       const okRegex = new RegExp(`(?:^|\\r\\n)${currentTag} (OK|NO|BAD)([^\\r\\n]*)\\r\\n`);
-      const match = buffer.match(okRegex);
+      const match = bufferStr.match(okRegex);
       if (!match) return;
 
       const status = match[1];
@@ -342,75 +357,281 @@ function runImapSession(user, password, commandBuilder) {
         state = 'SEARCH';
         send('A3', commandBuilder.searchCmd);
       } else if (state === 'SEARCH') {
-        const searchLine = buffer.split('\r\n').find(l => l.startsWith('* SEARCH')) || '';
+        const searchLine = bufferStr.split('\r\n').find(l => l.startsWith('* SEARCH')) || '';
         const uids = searchLine.replace('* SEARCH', '').trim().split(/\s+/).filter(Boolean);
         results.uids = uids;
-        const targetUids = uids.slice(-(commandBuilder.limit || 8));
+        const targetUids = uids.slice(-(commandBuilder.limit || 20));
         if (targetUids.length === 0) {
-          results.rawFetch = '';
+          results.rawFetchBuf = Buffer.alloc(0);
+          results.rawBodyBuf = Buffer.alloc(0);
           return cleanup(null, results);
         }
-        state = 'FETCH';
+        state = 'FETCH_HEADERS';
         send('A4', `UID FETCH ${targetUids.join(',')} (UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])`);
-      } else if (state === 'FETCH') {
-        results.rawFetch = buffer;
+      } else if (state === 'FETCH_HEADERS') {
+        results.rawFetchBuf = rawBuf;
+        const filteredUids = typeof commandBuilder.pickBodyUids === 'function'
+          ? commandBuilder.pickBodyUids(rawBuf)
+          : [];
+        if (!filteredUids || filteredUids.length === 0) {
+          results.rawBodyBuf = Buffer.alloc(0);
+          state = 'LOGOUT';
+          send('A5', 'LOGOUT');
+          return cleanup(null, results);
+        }
+        state = 'FETCH_BODIES';
+        send('A5', `UID FETCH ${filteredUids.join(',')} (UID BODY.PEEK[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.32768>)`);
+      } else if (state === 'FETCH_BODIES') {
+        results.rawBodyBuf = rawBuf;
         state = 'LOGOUT';
-        send('A5', 'LOGOUT');
+        send('A6', 'LOGOUT');
         cleanup(null, results);
       }
     });
   });
 }
 
-function parseImapFetchHeaders(rawFetch = '') {
-  if (!rawFetch) return [];
+function extractImapFetchItems(rawBuf) {
+  if (!rawBuf || rawBuf.length === 0) return [];
+  const items = [];
+  let pos = 0;
+
+  while (pos < rawBuf.length) {
+    const fetchIdx = rawBuf.indexOf('* ', pos);
+    if (fetchIdx === -1) break;
+    const lineEnd = rawBuf.indexOf('\r\n', fetchIdx);
+    if (lineEnd === -1) break;
+    const firstLine = rawBuf.slice(fetchIdx, lineEnd).toString('utf8');
+    if (!/^\*\s+\d+\s+FETCH\s+\(/i.test(firstLine)) {
+      pos = lineEnd + 2;
+      continue;
+    }
+
+    const uidMatch = firstLine.match(/UID\s+(\d+)/i);
+    let uid = uidMatch ? uidMatch[1] : '';
+    const parts = [];
+    let cursor = fetchIdx;
+
+    // Kumpulkan semua literal {byteLen}\r\n milik FETCH ini sampai ')' penutup sebelum respons FETCH berikutnya / tag
+    while (cursor < rawBuf.length) {
+      const crlf = rawBuf.indexOf('\r\n', cursor);
+      if (crlf === -1) break;
+      const line = rawBuf.slice(cursor, crlf).toString('utf8');
+      if (cursor > fetchIdx && (/^\*\s+\d+\s+FETCH\s+\(/i.test(line) || /^A\d+\s+(OK|NO|BAD)\b/i.test(line))) {
+        break;
+      }
+      if (!uid) {
+        const inlineUid = line.match(/\bUID\s+(\d+)\b/i);
+        if (inlineUid) uid = inlineUid[1];
+      }
+      const litMatch = line.match(/(BODY\[[^\]]*\](?:<\d+>)?)\s+\{(\d+)\}$/i);
+      if (litMatch) {
+        const sectionName = litMatch[1].toUpperCase();
+        const byteLen = parseInt(litMatch[2], 10);
+        const dataStart = crlf + 2;
+        const dataEnd = Math.min(dataStart + byteLen, rawBuf.length);
+        const content = rawBuf.slice(dataStart, dataEnd).toString('utf8');
+        parts.push({ sectionName, content });
+        cursor = dataEnd;
+        continue;
+      }
+      cursor = crlf + 2;
+      if (line.trim().endsWith(')')) break;
+    }
+
+    if (uid && parts.length > 0) {
+      items.push({ uid, parts });
+    }
+    pos = Math.max(cursor, lineEnd + 2);
+  }
+
+  return items;
+}
+
+function parseHeadersBlock(headerStr = '') {
+  const unfolded = String(headerStr || '').replace(/\r?\n[ \t]+/g, ' ');
+  const getHdr = (name) => {
+    const m = unfolded.match(new RegExp(`^${name}:\\s*(.*)$`, 'im'));
+    return m ? decodeMimeHeader(m[1]) : '';
+  };
+  const getRawHdr = (name) => {
+    const m = unfolded.match(new RegExp(`^${name}:\\s*(.*)$`, 'im'));
+    return m ? m[1].trim() : '';
+  };
+  return { getHdr, getRawHdr };
+}
+
+function parseImapFetchHeaders(rawFetchBuf) {
+  const items = extractImapFetchItems(Buffer.isBuffer(rawFetchBuf) ? rawFetchBuf : Buffer.from(String(rawFetchBuf || ''), 'utf8'));
   const emails = [];
-  const entries = rawFetch.split(/\*\s+\d+\s+FETCH\s+\(/i).slice(1);
-
-  for (const entry of entries) {
-    const uidMatch = entry.match(/UID\s+(\d+)/i);
-    const uid = uidMatch ? uidMatch[1] : '';
-    const bodyStart = entry.indexOf('\r\n');
-    if (bodyStart === -1) continue;
-    const headerBlock = entry.slice(bodyStart + 2).split(/\r\n\)\r\n|\r\n\)\s*$/)[0] || '';
-    const unfolded = headerBlock.replace(/\r?\n[ \t]+/g, ' ');
-
-    const getHdr = (name) => {
-      const m = unfolded.match(new RegExp(`^${name}:\\s*(.*)$`, 'im'));
-      return m ? decodeMimeHeader(m[1]) : '';
-    };
-
+  for (const item of items) {
+    const hdrPart = item.parts.find(p => p.sectionName.startsWith('BODY[HEADER'));
+    const { getHdr } = parseHeadersBlock(hdrPart?.content || '');
     const subject = getHdr('Subject') || '(Tanpa Subjek)';
     const from = getHdr('From') || '-';
     const date = getHdr('Date') || '';
-
-    if (uid) {
-      emails.push({ uid, from, subject, date });
-    }
+    emails.push({ uid: item.uid, from, subject, date });
   }
-
   return emails.reverse();
 }
 
-export function isExcludedEmail(em = {}) {
-  const subj = String(em.subject || '').toLowerCase();
-  const from = String(em.from || '').toLowerCase();
-
-  // Pengecualian khusus: email konfirmasi kehadiran perkuliahan UNIKOM diabaikan total
-  if (subj.includes('konfirmasi perkuliahan')) return true;
-  if (from.includes('donotreply@info.unikom.ac.id') && subj.includes('konfirmasi')) return true;
-
-  return false;
+function decodeQuotedPrintable(str = '') {
+  const cleaned = String(str || '').replace(/=\r?\n/g, '');
+  const bytes = [];
+  for (let i = 0; i < cleaned.length; i++) {
+    if (cleaned[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(cleaned.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(cleaned.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      bytes.push(cleaned.charCodeAt(i) & 0xff);
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
 }
 
-export function filterGmailEmails(emails = [], keywordsStr = '') {
+function decodeTransferEncoding(rawStr = '', encoding = '') {
+  const enc = String(encoding || '').trim().toLowerCase();
+  if (enc === 'base64') {
+    try {
+      return Buffer.from(String(rawStr || '').replace(/\s+/g, ''), 'base64').toString('utf8');
+    } catch (_) {
+      return rawStr;
+    }
+  }
+  if (enc === 'quoted-printable') {
+    try {
+      return decodeQuotedPrintable(rawStr);
+    } catch (_) {
+      return rawStr;
+    }
+  }
+  return String(rawStr || '');
+}
+
+function htmlToCleanText(html = '') {
+  return String(html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<head[\s\S]*?<\/head>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;/gi, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10) || 32))
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function cleanPlainTextEmail(text = '') {
+  return String(text || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function extractTextFromMime(rawBody = '', contentType = '', transferEncoding = '', depth = 0) {
+  if (!rawBody || depth > 4) return '';
+  const ct = String(contentType || '').toLowerCase();
+  const boundaryMatch = String(contentType || '').match(/boundary=["']?([^"';\r\n]+)["']?/i);
+
+  if (ct.includes('multipart/') && boundaryMatch) {
+    const boundary = boundaryMatch[1].trim();
+    const segments = String(rawBody).split(`--${boundary}`);
+    let plainCandidate = '';
+    let htmlCandidate = '';
+
+    for (const seg of segments) {
+      const trimmedSeg = seg.trim();
+      if (!trimmedSeg || trimmedSeg === '--') continue;
+      const splitMatch = seg.match(/\r?\n\r?\n/);
+      if (!splitMatch || splitMatch.index === undefined) continue;
+      const partHeaders = seg.slice(0, splitMatch.index);
+      const partBody = seg.slice(splitMatch.index + splitMatch[0].length);
+      const { getRawHdr } = parseHeadersBlock(partHeaders);
+      const partCt = getRawHdr('Content-Type') || 'text/plain';
+      const partEnc = getRawHdr('Content-Transfer-Encoding') || '';
+      const partCtLow = partCt.toLowerCase();
+
+      if (partCtLow.includes('multipart/')) {
+        const nested = extractTextFromMime(partBody, partCt, partEnc, depth + 1);
+        if (nested && !plainCandidate) plainCandidate = nested;
+      } else if (partCtLow.includes('text/plain') && !plainCandidate) {
+        plainCandidate = cleanPlainTextEmail(decodeTransferEncoding(partBody, partEnc));
+      } else if (partCtLow.includes('text/html') && !htmlCandidate) {
+        htmlCandidate = htmlToCleanText(decodeTransferEncoding(partBody, partEnc));
+      }
+    }
+    return plainCandidate || htmlCandidate;
+  }
+
+  const decoded = decodeTransferEncoding(rawBody, transferEncoding);
+  if (ct.includes('text/html') || /<\s*(html|body|div|p|table|br)\b/i.test(decoded)) {
+    return htmlToCleanText(decoded);
+  }
+  return cleanPlainTextEmail(decoded);
+}
+
+function truncateEmailBody(text = '', maxLen = 900) {
+  const clean = cleanPlainTextEmail(text);
+  if (!clean) return '';
+  if (clean.length <= maxLen) return clean;
+  const sliced = clean.slice(0, maxLen);
+  const lastSpace = Math.max(sliced.lastIndexOf('\n'), sliced.lastIndexOf(' '));
+  return (lastSpace > maxLen * 0.6 ? sliced.slice(0, lastSpace) : sliced).trim() + '\n...';
+}
+
+function parseImapFetchBodies(rawBodyBuf) {
+  const bodyMap = new Map();
+  if (!rawBodyBuf || rawBodyBuf.length === 0) return bodyMap;
+  const items = extractImapFetchItems(rawBodyBuf);
+
+  for (const item of items) {
+    const hdrPart = item.parts.find(p => p.sectionName.startsWith('BODY[HEADER'));
+    const textPart = item.parts.find(p => p.sectionName.startsWith('BODY[TEXT'));
+    const { getRawHdr } = parseHeadersBlock(hdrPart?.content || '');
+    const contentType = getRawHdr('Content-Type') || 'text/plain';
+    const transferEncoding = getRawHdr('Content-Transfer-Encoding') || '';
+    const extracted = extractTextFromMime(textPart?.content || '', contentType, transferEncoding);
+    bodyMap.set(item.uid, truncateEmailBody(extracted, 900));
+  }
+
+  return bodyMap;
+}
+
+export function isExcludedEmail(em = {}, excludeStr = DEFAULT_GMAIL_EXCLUDE_KEYWORDS) {
+  const subj = String(em.subject || '').toLowerCase();
+  const from = String(em.from || '').toLowerCase();
+  const haystack = `${subj} ${from}`;
+
+  // Pengecualian bawaan untuk konfirmasi kehadiran perkuliahan UNIKOM
+  if (from.includes('donotreply@info.unikom.ac.id') && subj.includes('konfirmasi')) return true;
+
+  const excludes = String(excludeStr || '')
+    .split(',')
+    .map(k => k.trim().toLowerCase())
+    .filter(Boolean);
+
+  return excludes.some(kw => haystack.includes(kw));
+}
+
+export function filterGmailEmails(emails = [], keywordsStr = '', excludeStr = DEFAULT_GMAIL_EXCLUDE_KEYWORDS) {
   const keywords = String(keywordsStr || '')
     .split(',')
     .map(k => k.trim().toLowerCase())
     .filter(Boolean);
 
   return (emails || []).filter(em => {
-    if (isExcludedEmail(em)) return false;
+    if (isExcludedEmail(em, excludeStr)) return false;
     if (keywords.length === 0) return true;
     const haystack = `${em.subject || ''} ${em.from || ''}`.toLowerCase();
     return keywords.some(kw => haystack.includes(kw));
@@ -418,10 +639,11 @@ export function filterGmailEmails(emails = [], keywordsStr = '') {
 }
 
 export async function fetchRecentGmail(messageService, { limit = 8, unseenOnly = false } = {}) {
-  const [userRaw, appPassRaw, keywordsRaw] = await Promise.all([
+  const [userRaw, appPassRaw, keywordsRaw, excludeRaw] = await Promise.all([
     messageService.getSetting('gmail_user', ''),
     messageService.getSetting('gmail_app_password', ''),
-    messageService.getSetting('gmail_filter_keywords', 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai')
+    messageService.getSetting('gmail_filter_keywords', DEFAULT_GMAIL_FILTER_KEYWORDS),
+    messageService.getSetting('gmail_exclude_keywords', DEFAULT_GMAIL_EXCLUDE_KEYWORDS)
   ]);
 
   const user = String(userRaw || '').trim();
@@ -431,13 +653,28 @@ export async function fetchRecentGmail(messageService, { limit = 8, unseenOnly =
     return { connected: false, user: '', emails: [] };
   }
 
+  let filteredEmails = [];
   const res = await runImapSession(user, appPass, {
     searchCmd: unseenOnly ? 'UID SEARCH UNSEEN' : 'UID SEARCH ALL',
-    limit: Math.max(limit * 3, 20)
+    limit: Math.max(limit * 3, 24),
+    pickBodyUids: (rawHeaderBuf) => {
+      const parsed = parseImapFetchHeaders(rawHeaderBuf);
+      filteredEmails = filterGmailEmails(parsed, keywordsRaw, excludeRaw).slice(0, limit);
+      return filteredEmails.map(e => e.uid);
+    }
   });
 
-  const rawEmails = parseImapFetchHeaders(res.rawFetch || '');
-  const emails = filterGmailEmails(rawEmails, keywordsRaw).slice(0, limit);
+  if (filteredEmails.length === 0 && res.rawFetchBuf?.length) {
+    const parsed = parseImapFetchHeaders(res.rawFetchBuf);
+    filteredEmails = filterGmailEmails(parsed, keywordsRaw, excludeRaw).slice(0, limit);
+  }
+
+  const bodyMap = parseImapFetchBodies(res.rawBodyBuf);
+  const emails = filteredEmails.map(em => ({
+    ...em,
+    body: bodyMap.get(em.uid) || ''
+  }));
+
   return { connected: true, user, emails };
 }
 
@@ -453,7 +690,8 @@ export async function getIntegrationStatus(messageService) {
     lmsMonitorEnabled,
     gmailUser,
     gmailPass,
-    gmailKeywords
+    gmailKeywords,
+    gmailExcludeKeywords
   ] = await Promise.all([
     messageService.getSetting('lms_token', ''),
     messageService.getSetting('lms_ics_url', ''),
@@ -465,7 +703,8 @@ export async function getIntegrationStatus(messageService) {
     messageService.getSetting('lms_monitor_enabled', '1'),
     messageService.getSetting('gmail_user', ''),
     messageService.getSetting('gmail_app_password', ''),
-    messageService.getSetting('gmail_filter_keywords', 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai')
+    messageService.getSetting('gmail_filter_keywords', DEFAULT_GMAIL_FILTER_KEYWORDS),
+    messageService.getSetting('gmail_exclude_keywords', DEFAULT_GMAIL_EXCLUDE_KEYWORDS)
   ]);
 
   let trackedCount = 0;
@@ -499,7 +738,8 @@ export async function getIntegrationStatus(messageService) {
     gmail: {
       connected: Boolean(gmailUser && gmailPass),
       user: gmailUser || '',
-      keywords: gmailKeywords || 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai'
+      keywords: gmailKeywords || DEFAULT_GMAIL_FILTER_KEYWORDS,
+      excludeKeywords: gmailExcludeKeywords || DEFAULT_GMAIL_EXCLUDE_KEYWORDS
     },
     gdrive
   };

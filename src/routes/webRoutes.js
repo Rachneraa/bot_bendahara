@@ -1994,6 +1994,7 @@ router.post('/api/ai/integrations', requireAuth, async (req, res) => {
       gmailUser,
       gmailAppPassword,
       gmailKeywords,
+      gmailExcludeKeywords,
       gdriveEnabled,
       gdriveClientId,
       gdriveClientSecret,
@@ -2071,6 +2072,9 @@ router.post('/api/ai/integrations', requireAuth, async (req, res) => {
       }
       if (gmailKeywords !== undefined) {
         await messageService.setSetting('gmail_filter_keywords', String(gmailKeywords).trim());
+      }
+      if (gmailExcludeKeywords !== undefined) {
+        await messageService.setSetting('gmail_exclude_keywords', String(gmailExcludeKeywords).trim());
       }
 
       if (
@@ -2438,7 +2442,6 @@ router.post('/api/pesan/:id/test', requireAuth, async (req, res) => {
 
     res.json({ success: true, message: `Pesan tes berhasil dikirim ke ${rec.name} (${rec.displayTarget}).` });
   } catch (err) {
-    console.error('[PESAN TEST ERROR]', err?.message, err?.output?.payload || err?.data || '', err?.stack || '');
     res.status(400).json({ success: false, message: err.message });
   }
 });

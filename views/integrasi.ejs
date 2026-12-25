@@ -292,8 +292,8 @@
       </span>
     </div>
 
-    <div class="integ-info-box is-purple">
-      Gunakan <strong>Google App Password (16 digit)</strong> (<code>imap.gmail.com:993</code>). Email baru yang cocok kata kunci filter (dan bukan email <em>"Konfirmasi Perkuliahan"</em> UNIKOM) diteruskan privat ke kontak yang dicentang <strong>GMAIL</strong> di menu <a href="/pesan" style="color: #e9d5ff; text-decoration: underline;">Kelola Pesan</a>.
+      <div class="integ-info-box is-purple">
+      Gunakan <strong>Google App Password (16 digit)</strong> (<code>imap.gmail.com:993</code>). Email baru yang cocok kata kunci filter (dan tidak cocok daftar blokir) diteruskan lengkap dengan isi teksnya ke kontak yang dicentang <strong>GMAIL</strong> di menu <a href="/pesan" style="color: #e9d5ff; text-decoration: underline;">Kelola Pesan</a>.
     </div>
 
     <form onsubmit="saveGmailIntegration(event)">
@@ -309,8 +309,16 @@
       </div>
 
       <div class="form-group">
-        <label for="integGmailKeywords">Filter Kata Kunci (pisahkan dengan koma)</label>
+        <label for="integGmailKeywords">Filter Kata Kunci Lolos (pisahkan dengan koma)</label>
         <input type="text" id="integGmailKeywords" value="<%= gm.keywords || 'unikom,tugas,kuliah,ujian,uts,uas,dosen,jadwal,nilai' %>">
+      </div>
+
+      <div class="form-group">
+        <label for="integGmailExclude">Kata Kunci / Pengirim Diblokir — Jangan Kirim (pisahkan dengan koma)</label>
+        <input type="text" id="integGmailExclude" value="<%= gm.excludeKeywords || '' %>" placeholder="konfirmasi perkuliahan,lms-noreply@info.unikom.ac.id,[lms unikom auto email],aduan,sosialisasi,wi-fi">
+        <small style="color: var(--text-dim); margin-top: 4px; display: block;">
+          Email yang subjek atau pengirimnya mengandung kata di atas akan dilewati otomatis meskipun lolos filter kata kunci.
+        </small>
       </div>
 
       <div class="integ-actions">
@@ -567,7 +575,8 @@
     const payload = {
       gmailUser: document.getElementById('integGmailUser').value.trim(),
       gmailAppPassword: document.getElementById('integGmailPass').value.trim(),
-      gmailKeywords: document.getElementById('integGmailKeywords').value.trim()
+      gmailKeywords: document.getElementById('integGmailKeywords').value.trim(),
+      gmailExcludeKeywords: document.getElementById('integGmailExclude').value.trim()
     };
 
     try {
@@ -679,7 +688,10 @@
           } else if (target === 'gdrive') {
             html += '<li><strong>' + escapeHtml(it.name) + '</strong> <code style="font-size: 0.76rem;">' + escapeHtml(it.id) + '</code></li>';
           } else {
-            html += '<li><strong>' + escapeHtml(it.subject || '(Tanpa Subjek)') + '</strong> - ' + escapeHtml(it.from || '-') + '</li>';
+            const snippet = it.body ? String(it.body).replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+            html += '<li><strong>' + escapeHtml(it.subject || '(Tanpa Subjek)') + '</strong> - ' + escapeHtml(it.from || '-') +
+              (snippet ? '<div style="margin-top: 3px; font-size: 0.78rem; color: var(--text-dim);">' + escapeHtml(snippet) + (String(it.body || '').length > 180 ? '...' : '') + '</div>' : '') +
+              '</li>';
           }
         });
         html += '</ul>';
