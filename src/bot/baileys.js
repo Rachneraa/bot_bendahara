@@ -610,22 +610,35 @@ export async function sendPrivateMessage(targetNumberOrJid, text) {
     throw new Error(`Nomor WhatsApp tidak valid: ${raw}`);
   }
 
-  let resolvedJid = `${digits}@s.whatsapp.net`;
+  let candidates = [`${digits}@s.whatsapp.net`];
   try {
     const waCheck = await botState.socket.onWhatsApp(digits);
     const match = Array.isArray(waCheck) ? waCheck[0] : null;
     if (match && match.exists === false) {
       throw new Error(`Nomor ${digits} tidak terdaftar di WhatsApp.`);
     }
-    if (match && match.exists && match.jid) {
-      resolvedJid = match.jid;
+    if (match && match.exists) {
+      const list = [];
+      if (match.lid) list.push(match.lid);
+      if (match.jid) list.push(match.jid);
+      if (list.length > 0) candidates = [...new Set(list)];
     }
   } catch (err) {
     if (err.message.includes('tidak terdaftar')) throw err;
     console.warn(`[WA] Peringatan onWhatsApp(${digits}):`, err.message);
   }
 
-  return await botState.socket.sendMessage(resolvedJid, { text });
+  let lastErr = null;
+  for (const targetJid of candidates) {
+    try {
+      return await botState.socket.sendMessage(targetJid, { text });
+    } catch (err) {
+      lastErr = err;
+      console.error(`[WA DM ERROR] Gagal kirim ke ${targetJid}:`, err?.message, err?.output?.payload || err?.data || '', err?.stack || '');
+    }
+  }
+
+  throw lastErr || new Error(`Gagal mengirim pesan ke ${digits}`);
 }
 
 export async function getJoinedGroups() {
