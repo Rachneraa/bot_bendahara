@@ -267,6 +267,15 @@ export function startScheduler() {
           await jadwalService.markExamReminderSent(exam.id, 'exam_3_hours', todayDateStr);
         }
       }
+
+      // 3. PROSES PENGINGAT TUGAS HARIAN (JAM 19:00 WIB SAMPAI HARI DEADLINE)
+      const pendingTaskReminder = await jadwalService.getPendingDailyTaskReminder(now);
+      if (pendingTaskReminder) {
+        const msg = messageService.buildDailyTasksReminderMessage(pendingTaskReminder.tasks);
+        console.log(`[SCHEDULER] Mengirim pengingat tugas harian (${pendingTaskReminder.tasks.length} tugas) ke grup: ${targetGroupJid}`);
+        await sendGroupNotification(targetGroupJid, msg, true);
+        await jadwalService.markReminderSent(0, 'reminder_tasks_daily', pendingTaskReminder.todayDateStr);
+      }
     } catch (err) {
       console.error('[SCHEDULER] Gagal memproses pengingat kelas/ujian:', err.message);
     }

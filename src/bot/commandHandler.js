@@ -534,7 +534,134 @@ export async function handleInteractiveChoice(sock, messageInfo, sessionKey) {
   return true;
 }
 
-export async function handleTugasCommand(rawText, args, reply) {
+function parseTaskDateToken(token, now = new Date()) {
+  const low = String(token || '').trim().toLowerCase();
+  if (!low) return null;
+
+  const fmt = (dt) => {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  if (low === 'hariini' || low === 'hari-ini' || low === 'today') {
+    return fmt(now);
+  }
+  if (low === 'besok' || low === 'tomorrow') {
+    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    return fmt(dt);
+  }
+  if (low === 'lusa') {
+    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
+    return fmt(dt);
+  }
+
+  // YYYY-MM-DD
+  let m = low.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) {
+    const y = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10);
+    const da = parseInt(m[3], 10);
+    const check = new Date(y, mo - 1, da);
+    if (check.getFullYear() === y && check.getMonth() === mo - 1 && check.getDate() === da) {
+      return fmt(check);
+    }
+    return null;
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY
+  m = low.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (m) {
+    const da = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10);
+    const y = parseInt(m[3], 10);
+    const check = new Date(y, mo - 1, da);
+    if (check.getFullYear() === y && check.getMonth() === mo - 1 && check.getDate() === da) {
+      return fmt(check);
+    }
+    return null;
+  }
+
+  // DD/MM or DD-MM (rollover ke tahun depan jika sudah lewat dari hari ini)
+  m = low.match(/^(\d{1,2})[/-](\d{1,2})$/);
+  if (m) {
+    const da = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10);
+    let y = now.getFullYear();
+    const candidate = new Date(y, mo - 1, da);
+    if (candidate.getMonth() !== mo - 1 || candidate.getDate() !== da) return null;
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (candidate < todayStart) {
+      y += 1;
+      return fmt(new Date(y, mo - 1, da));
+    }
+    return fmt(candidate);
+  }
+
+  return null;
+}
+
+export function parseTaskCommandInput(textAfterCmd, allSchedules = [], now = new Date()) {
+  const tokens = String(textAfterCmd || '').trim().split(/\s+/).filter(Boolean);
+  if (tokens.length < 3) return null;
+
+  let deadlineTime = null;
+  let deadlineDate = null;
+
+  // Cek apakah token terakhir adalah jam opsional (HH:mm / HH.mm)
+  const lastToken = tokens[tokens.length - 1];
+  const maybeTime = normalizeHm(lastToken);
+  if (maybeTime && tokens.length >= 4) {
+    const maybeDateBefore = parseTaskDateToken(tokens[tokens.length - 2], now);
+    if (maybeDateBefore) {
+      deadlineTime = maybeTime;
+      deadlineDate = maybeDateBefore;
+      tokens.pop();
+      tokens.pop();
+    }
+  }
+
+  if (!deadlineDate) {
+    const maybeLastDate = parseTaskDateToken(tokens[tokens.length - 1], now);
+    if (maybeLastDate) {
+      deadlineDate = maybeLastDate;
+      tokens.pop();
+    }
+  }
+
+  if (!deadlineDate || tokens.length < 2) return null;
+
+  const restText = tokens.join(' ').trim();
+  let targetQuery = '';
+  let note = '';
+
+  if (/^\d+$/.test(tokens[0])) {
+    targetQuery = tokens[0];
+    note = tokens.slice(1).join(' ').trim();
+  } else {
+    const sorted = [...(allSchedules || [])].sort((a, b) => b.course_name.length - a.course_name.length);
+    const restLower = restText.toLowerCase();
+    for (const s of sorted) {
+      const cLower = s.course_name.toLowerCase();
+      if (restLower.startsWith(cLower + ' ')) {
+        targetQuery = String(s.id);
+        note = restText.slice(cLower.length).trim();
+        break;
+      }
+    }
+    if (!targetQuery) {
+      targetQuery = tokens[0];
+      note = tokens.slice(1).join(' ').trim();
+    }
+  }
+
+  if (!note) return null;
+  return { targetQuery, note, deadlineDate, deadlineTime };
+}
+
+export async function handleTugasCommand(rawText, args, reply, context = {}) {
+  const { sock = null, messageInfo = null } = context || {};
   const action = (args[2] || '').toLowerCase();
 
   // 1. Tampilkan daftar tugas aktif jika tanpa argumen atau '!bot tugas list'
@@ -543,115 +670,123 @@ export async function handleTugasCommand(rawText, args, reply) {
 
     if (activeTasks.length === 0) {
       await reply(
-        `🎉 *TIDAK ADA TUGAS / BARANG BAWAAN* 🎉\n\n` +
-        `_Saat ini belum ada catatan tugas atau barang khusus yang harus dibawa untuk semua perkuliahan. Kuliah berjalan seperti biasa!_ 🚀\n\n` +
-        `💡 _Admin dapat menambah catatan dengan:_ \n\`!bot tugas <matkul/id> <catatan>\``
+        `🎉 *TIDAK ADA TUGAS AKTIF* 🎉\n\n` +
+        `_Saat ini belum ada tugas ber-deadline yang aktif._ 🚀\n\n` +
+        `💡 _Admin dapat menambah tugas dengan:_\n` +
+        `\`!bot tugas <matkul> <catatan> <tanggal> [jam]\`\n` +
+        `_Contoh: \`!bot tugas kalkulus laporan bab 3 31/12 23:59\`_`
       );
       return;
     }
 
-    let out = `📌 *DAFTAR TUGAS & BARANG BAWAAN KELAS* 📌\n\n`;
-    activeTasks.forEach((s, idx) => {
-      const dateStr = s.temp_note_date
-        ? formatter.formatDateIndo(new Date(s.temp_note_date))
-        : s.day_of_week.toUpperCase();
-      out += `${idx + 1}. 📖 *${s.course_name}* (${s.lecturer})\n`;
-      out += `   🗓️ Pertemuan: *${dateStr}* (${formatter.formatTime(s.start_time)} - ${formatter.formatTime(s.end_time)} WIB)\n`;
-      if (s.note) out += `   📝 Ruangan/Lokasi: ${s.note}\n`;
-      out += `   📌 *Tugas/Bawaan*: ${s.temp_note}\n\n`;
+    let out = `📌 *DAFTAR TUGAS AKTIF KELAS* 📌\n\n`;
+    activeTasks.forEach((t, idx) => {
+      const dlDate = t.deadline_date
+        ? formatter.formatDateIndo(new Date(`${String(t.deadline_date).slice(0, 10)}T00:00:00`))
+        : '-';
+      const dlTime = formatter.formatTime(t.deadline_time || '23:59:00');
+      const urgencyIcon = t.days_left === 0 ? '🔥' : (t.days_left === 1 ? '⚠️' : '⏳');
+      out += `${idx + 1}. *[ID: ${t.id}]* 📖 *${t.course_name}*\n`;
+      out += `   📌 ${t.note}\n`;
+      out += `   ${urgencyIcon} Deadline: *${dlDate}*, *${dlTime} WIB* (*${t.countdown_label}*)\n\n`;
     });
 
-    out += `💡 _Catatan di atas berlaku 1x dan akan otomatis terhapus setelah jam kuliah selesai._`;
+    out += `💡 _Pengingat tugas dikirim otomatis setiap hari pukul 19:00 WIB sampai deadline._\n`;
+    out += `🗑️ _Hapus tugas (Admin): \`!bot tugas hapus <ID>\`_`;
     await reply(out.trim());
     return;
   }
 
-  // 2. Hapus catatan tugas: !bot tugas hapus <matkul/id>
+  // 2. Hapus tugas berdasarkan ID: !bot tugas hapus <id>
   if (action === 'hapus' || action === 'clear' || action === 'del') {
-    const targetQuery = args.slice(3).join(' ').trim();
-    if (!targetQuery) {
-      await reply('❌ Masukkan nama mata kuliah atau ID jadwal yang ingin dihapus catatan tugasnya.\nContoh: `!bot tugas hapus kalkulus` atau `!bot tugas hapus 1`');
+    const rawId = String(args[3] || '').trim();
+    if (!rawId || !/^\d+$/.test(rawId)) {
+      await reply('❌ Masukkan *ID tugas* yang ingin dihapus.\nCek daftar ID dengan `!bot tugas`, lalu ketik:\n`!bot tugas hapus <ID>`');
       return;
     }
 
-    const schedule = await jadwalService.findScheduleByQuery(targetQuery);
-    if (!schedule) {
-      await reply(`❌ Jadwal untuk mata kuliah / ID "${targetQuery}" tidak ditemukan.\nKetik \`!bot jadwal\` untuk melihat daftar jadwal.`);
-      return;
+    try {
+      const deleted = await jadwalService.deleteScheduleTask(parseInt(rawId, 10));
+      await reply(`✅ Tugas *#${deleted.id}* (*${deleted.course_name}*: ${deleted.note}) berhasil dihapus.`);
+    } catch (err) {
+      await reply(`❌ ${err.message}\nKetik \`!bot tugas\` untuk melihat ID tugas aktif.`);
     }
-
-    await jadwalService.clearTempNote(schedule.id);
-    await reply(`✅ Catatan tugas/bawaan untuk mata kuliah *${schedule.course_name}* berhasil dihapus/dibersihkan.`);
     return;
   }
 
-  // 3. Tambah atau update catatan tugas: !bot tugas <matkul/id> <catatan>
+  // 3. Tambah tugas baru ber-deadline: !bot tugas <matkul> <catatan> <tanggal> [jam]
   const textAfterCmd = rawText.replace(/^!bot\s+(?:jadwal\s+)?tugas\s*/i, '').trim();
-  let targetQuery = '';
-  let noteContent = '';
+  const allSchedules = await jadwalService.getAllSchedules();
+  const parsed = parseTaskCommandInput(textAfterCmd, allSchedules);
 
-  if (textAfterCmd.includes('|')) {
-    const parts = textAfterCmd.split('|');
-    targetQuery = parts[0].trim();
-    noteContent = parts.slice(1).join('|').trim();
-  } else if (/^\d+$/.test(args[2])) {
-    targetQuery = args[2];
-    noteContent = args.slice(3).join(' ').trim();
-  } else {
-    // Cari matkul yang paling cocok dari daftar jadwal
-    const allSchedules = await jadwalService.getAllSchedules();
-    const sorted = [...allSchedules].sort((a, b) => b.course_name.length - a.course_name.length);
-    let matched = null;
-
-    for (const s of sorted) {
-      const cLower = s.course_name.toLowerCase();
-      const textLower = textAfterCmd.toLowerCase();
-      if (textLower.startsWith(cLower)) {
-        matched = s;
-        targetQuery = s.id;
-        noteContent = textAfterCmd.slice(cLower.length).trim();
-        break;
-      }
-    }
-
-    if (!matched) {
-      targetQuery = args[2];
-      noteContent = args.slice(3).join(' ').trim();
-    }
-  }
-
-  if (!noteContent) {
+  if (!parsed) {
     await reply(
-      `❌ Masukkan catatan tugas atau barang yang harus dibawa.\n\n` +
-      `*Contoh Penggunaan:*\n` +
-      `• \`!bot tugas kalkulus bawa modul bab 3 & kalkulator\`\n` +
-      `• \`!bot tugas pemrograman web | bawa laptop terinstall nodejs\`\n` +
-      `• \`!bot tugas 1 bawa modul\`\n\n` +
-      `*Untuk Menghapus Tugas:*\n` +
-      `• \`!bot tugas hapus kalkulus\``
+      `❌ Format tambah tugas tidak valid!\n\n` +
+      `*Format:* \`!bot tugas <matkul> <catatan> <tanggal> [jam]\`\n\n` +
+      `*Contoh:*\n` +
+      `• \`!bot tugas kalkulus kumpulkan bab 3 31/12\`\n` +
+      `• \`!bot tugas kalkulus kumpulkan bab 3 31/12 18:00\`\n` +
+      `• \`!bot tugas algoritma laporan 2027-01-05 23:59\`\n` +
+      `• \`!bot tugas kalkulus bawa kalkulator besok 07:30\`\n\n` +
+      `_Format tanggal: YYYY-MM-DD, DD/MM/YYYY, DD/MM, hariini, besok, lusa._\n` +
+      `_Jam opsional (default 23:59 WIB)._\n\n` +
+      `*Untuk Menghapus Tugas:* \`!bot tugas hapus <ID>\``
     );
     return;
   }
 
-  const schedule = await jadwalService.findScheduleByQuery(String(targetQuery));
+  const schedule = await jadwalService.findScheduleByQuery(String(parsed.targetQuery));
   if (!schedule) {
-    await reply(`❌ Jadwal mata kuliah "${targetQuery}" tidak ditemukan.\nKetik \`!bot jadwal\` untuk melihat daftar mata kuliah yang terdaftar.`);
+    await reply(`❌ Jadwal mata kuliah "${parsed.targetQuery}" tidak ditemukan.\nKetik \`!bot jadwal\` untuk melihat daftar mata kuliah yang terdaftar.`);
     return;
   }
 
-  const res = await jadwalService.setTempNote(schedule.id, noteContent);
-  const meetingDateStr = res.temp_note_date
-    ? formatter.formatDateIndo(new Date(res.temp_note_date))
-    : schedule.day_of_week.toUpperCase();
+  let saved;
+  try {
+    saved = await jadwalService.addScheduleTask({
+      schedule_id: schedule.id,
+      note: parsed.note,
+      deadline_date: parsed.deadlineDate,
+      deadline_time: parsed.deadlineTime,
+      created_by: messageInfo?.senderNumber || 'whatsapp'
+    });
+  } catch (err) {
+    await reply(`❌ ${err.message}`);
+    return;
+  }
 
+  const { task } = saved;
+  const annText = messageService.buildNewTaskAnnouncementMessage(schedule, task);
+  const targetGroupJid = await messageService.getSetting('target_group_jid');
+  const isMainGroup = Boolean(messageInfo?.isGroup && targetGroupJid && messageInfo.groupJid === targetGroupJid);
+
+  if (isMainGroup) {
+    await broadcastAnnouncement(sock, messageInfo, annText, reply);
+    return;
+  }
+
+  // Input dari Grup Tes atau DM pribadi → balas konfirmasi dulu, lalu teruskan ke Grup Utama dengan tag semua (jeda 1,5 detik)
+  const dlDate = formatter.formatDateIndo(new Date(`${String(task.deadline_date).slice(0, 10)}T00:00:00`));
+  const dlTime = formatter.formatTime(task.deadline_time || '23:59:00');
   await reply(
-    `✅ *CATATAN TUGAS / BAWAAN BERHASIL DISIMPAN!*\n\n` +
+    `✅ *TUGAS BERHASIL DISIMPAN (#${task.id})*\n\n` +
     `📖 *Mata Kuliah* : ${schedule.course_name}\n` +
-    `👨‍🏫 *Dosen*       : ${schedule.lecturer}\n` +
-    `🗓️ *Pertemuan*   : ${meetingDateStr} (${formatter.formatTime(schedule.start_time)} - ${formatter.formatTime(schedule.end_time)} WIB)\n` +
-    `📌 *Tugas/Bawaan* : ${res.temp_note}\n\n` +
-    `_Catatan ini berlaku 1x dan akan otomatis terhapus setelah jam kuliah selesai._`
+    `📌 *Tugas*       : ${task.note}\n` +
+    `⏳ *Deadline*    : ${dlDate}, ${dlTime} WIB (${task.countdown_label})` +
+    (targetGroupJid ? `\n\n_Pengumuman diteruskan ke Grup Kelas Utama..._` : '')
   );
+
+  if (targetGroupJid && sock) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    let mentions = [];
+    try {
+      const meta = await getCachedGroupMetadata(sock, targetGroupJid);
+      if (meta && Array.isArray(meta.participants)) {
+        mentions = meta.participants.map(p => p.id);
+      }
+    } catch (_) {}
+    await sock.sendMessage(targetGroupJid, { text: annText, mentions });
+  }
 }
 
 export async function handleSpinCommand(rawText, args, messageInfo, reply) {
@@ -1935,11 +2070,11 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
 • \`!bot kuliah pindah <matkul> <hari> <jam> [ruang]\` : Pindah jadwal/kuliah pengganti 1x (Admin).
 • \`!bot kuliah normal <matkul>\` : Kembalikan status kuliah ke normal (Admin).
 
-*📌 TUGAS & BARANG BAWAAN (1X PAKAI)*
-• \`!bot tugas\` : Lihat seluruh daftar tugas & barang bawaan aktif.
-• \`!bot tugas <matkul/id> <catatan>\` : Set tugas/bawaan 1x pertemuan berikutnya (Admin).
-  _Contoh: \`!bot tugas kalkulus bawa modul bab 3 & kalkulator\`_
-• \`!bot tugas hapus <matkul/id>\` : Hapus catatan tugas (Admin).
+*📌 TUGAS & DEADLINE (PENGINGAT HARIAN 19:00 WIB)*
+• \`!bot tugas\` : Lihat seluruh daftar tugas aktif beserta ID & sisa hari deadline.
+• \`!bot tugas <matkul> <catatan> <tanggal> [jam]\` : Tambah tugas baru (Admin).
+  _Contoh: \`!bot tugas kalkulus kumpulkan bab 3 31/12 18:00\` atau \`besok\`_
+• \`!bot tugas hapus <ID>\` : Hapus tugas berdasarkan ID (Admin).
 
 *🎰 ACAK KELOMPOK (SPIN)*
 • \`!bot spin <jumlah>\` : Bagi kelompok berdasarkan target jumlah orang/kelompok (Admin).
@@ -2667,7 +2802,7 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
 
           await reply(outText.trim());
         } else if (action === 'tugas') {
-          await handleTugasCommand(rawText, ['!bot', 'tugas', ...args.slice(3)], reply);
+          await handleTugasCommand(rawText, ['!bot', 'tugas', ...args.slice(3)], reply, { sock, messageInfo });
         } else if (['batal', 'online', 'gantijam', 'ganti-jam', 'ubahjam', 'jam', 'pindah', 'normal', 'reset', 'cancel', 'kosong', 'daring', 'zoom', 'ganti', 'reschedule'].includes(action)) {
           await handleKuliahCommand(rawText, ['!bot', 'kuliah', ...args.slice(2)], messageInfo, reply, isAdmin, sock);
         } else if (action === 'tambah') {
@@ -2764,7 +2899,7 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
       }
 
       case 'tugas': {
-        await handleTugasCommand(rawText, args, reply);
+        await handleTugasCommand(rawText, args, reply, { sock, messageInfo });
         break;
       }
 

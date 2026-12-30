@@ -328,10 +328,28 @@
                     </div>
                   </div>
                 <% } %>
-                <% if (s.temp_note) { %>
+                <% const rowTasks = Array.isArray(s.tasks) ? s.tasks : []; %>
+                <% if (rowTasks.length > 0) { %>
+                  <div style="margin-top: 6px; display: flex; flex-direction: column; gap: 5px;">
+                    <% rowTasks.forEach(t => {
+                         const dlLabel = formatter.formatDateIndo(new Date(t.deadline_date + 'T00:00:00'));
+                         const dlJam = formatter.formatTime(t.deadline_time || '23:59:00');
+                         const isUrgent = t.days_left === 0 || t.days_left === 1;
+                    %>
+                      <div style="font-size: 0.78rem; background: <%= isUrgent ? 'rgba(239, 68, 68, 0.14)' : 'rgba(245, 158, 11, 0.14)' %>; border: 1px solid <%= isUrgent ? 'rgba(239, 68, 68, 0.35)' : 'rgba(245, 158, 11, 0.35)' %>; border-radius: 6px; padding: 5px 8px; color: <%= isUrgent ? '#fca5a5' : '#fde047' %>;">
+                        <div style="font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;">
+                          <span style="display: inline-flex; align-items: center; gap: 4px;"><svg class="ic"><use href="#ic-pin"/></svg> Tugas</span>
+                          <span style="font-size: 0.7rem; padding: 1px 6px; border-radius: 999px; background: rgba(0,0,0,0.28);"><%= t.countdown_label %></span>
+                        </div>
+                        <div style="color: #fff; margin-top: 2px;"><%= t.note %></div>
+                        <div style="font-size: 0.71rem; opacity: 0.85; margin-top: 2px;">Deadline: <%= dlLabel %>, <%= dlJam %> WIB</div>
+                      </div>
+                    <% }) %>
+                  </div>
+                <% } else if (s.temp_note) { %>
                   <div style="margin-top: 6px; font-size: 0.78rem; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 6px; padding: 5px 8px; color: #fde047;">
                     <div style="font-weight: 700; display: flex; align-items: center; gap: 4px;">
-                      <svg class="ic"><use href="#ic-pin"/></svg> Tugas (1x Pakai):
+                      <svg class="ic"><use href="#ic-pin"/></svg> Tugas:
                     </div>
                     <div style="color: #fff; margin-top: 2px;"><%= s.temp_note %></div>
                   </div>
@@ -370,13 +388,12 @@
                     type="button"
                     data-id="<%= s.id %>"
                     data-course="<%= s.course_name %>"
-                    data-tempnote="<%= s.temp_note || '' %>"
                     onclick="openTaskModal(this)"
                     class="btn btn-secondary btn-sm"
                     style="background: rgba(245, 158, 11, 0.2); border-color: rgba(245, 158, 11, 0.4); color: #fbbf24; white-space: nowrap;"
-                    title="Atur Catatan Tugas / Bawaan (1x Pakai)"
+                    title="Kelola Daftar Tugas & Deadline"
                   >
-                    <svg class="ic"><use href="#ic-pin"/></svg> Tugas 1x
+                    <svg class="ic"><use href="#ic-pin"/></svg> Tugas<%= rowTasks.length > 0 ? ' (' + rowTasks.length + ')' : '' %>
                   </button>
                   <button
                     type="button"
@@ -608,39 +625,67 @@
   </div>
 </div>
 
-<!-- Modal Catatan Tugas / Bawaan (1x Pakai) -->
+<!-- Modal Kelola Tugas & Deadline (Multi-Tugas per Mata Kuliah) -->
 <div class="modal-overlay" id="modalTaskNote">
-  <div class="modal-content">
+  <div class="modal-content" style="max-width: 560px;">
     <div class="card-header">
-      <h3 class="card-title"><svg class="ic"><use href="#ic-pin"/></svg> Atur Catatan Tugas / Bawaan (1x Pakai)</h3>
+      <h3 class="card-title"><svg class="ic"><use href="#ic-pin"/></svg> Kelola Tugas</h3>
       <button type="button" onclick="closeModal('modalTaskNote')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
-    <form id="formTaskNote" method="POST">
+
+    <div style="margin-bottom: 14px; padding: 12px 14px; background: rgba(245, 158, 11, 0.12); border-left: 3px solid #f59e0b; border-radius: 6px; font-size: 0.85rem; color: #fef3c7;">
+      <div>Mata Kuliah: <strong id="taskCourseName" style="color: #fff; font-size: 0.95rem;"></strong></div>
+      <div style="font-size: 0.78rem; opacity: 0.85; margin-top: 4px;">
+        Bot otomatis mengingatkan semua tugas aktif setiap hari pukul <strong>19:00 WIB</strong> sampai hari deadline, lalu membersihkannya otomatis setelah lewat.
+      </div>
+    </div>
+
+    <!-- Daftar Tugas Aktif untuk Matkul Ini -->
+    <div id="taskListSection" style="margin-bottom: 16px;">
+      <div style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px;">
+        Tugas Aktif (<span id="taskCountLabel">0</span>)
+      </div>
+      <div id="taskListContainer" style="display: flex; flex-direction: column; gap: 8px; max-height: 210px; overflow-y: auto;"></div>
+    </div>
+
+    <!-- Form Tambah / Edit Tugas -->
+    <form id="formTaskNote" method="POST" style="border-top: 1px solid rgba(255,255,255,0.08); padding-top: 14px;">
       <input type="hidden" name="return_to" value="<%= subPath %>">
-      <div style="margin-bottom: 16px; padding: 12px 14px; background: rgba(157, 113, 232, 0.12); border-left: 3px solid #9D71E8; border-radius: 6px; font-size: 0.85rem; color: #e9d5ff;">
-        <div>Mata Kuliah: <strong id="taskCourseName" style="color: #fff; font-size: 0.95rem;"></strong></div>
-        <div style="font-size: 0.78rem; opacity: 0.85; margin-top: 4px;">
-          Catatan ini hanya berlaku 1x untuk pertemuan terdekat dan otomatis terhapus setelah jam selesai kuliah.
-        </div>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+        <strong id="taskFormHeading" style="font-size: 0.9rem; color: #fff;">Tambah Tugas Baru</strong>
+        <button type="button" id="btnCancelEditTask" onclick="resetTaskFormMode()" class="btn btn-secondary btn-sm" style="display: none; padding: 4px 10px; font-size: 0.74rem;">
+          Batal Edit
+        </button>
       </div>
 
       <div class="form-group">
-        <label for="inputTempNote">Catatan Tugas / Barang Bawaan Khusus</label>
-        <textarea id="inputTempNote" name="temp_note" rows="3" placeholder="Contoh: Bawa modul bab 3 & laptop terinstall Node.js" required></textarea>
+        <label for="inputTaskNote">Catatan Tugas</label>
+        <textarea id="inputTaskNote" name="note" rows="2" placeholder="Contoh: Kumpulkan laporan praktikum bab 3 di LMS" required></textarea>
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 20px;">
-        <button type="button" id="btnDeleteTaskNote" onclick="clearTaskNote()" class="btn btn-danger btn-sm" style="display: none;">
-          <svg class="ic"><use href="#ic-trash"/></svg> Hapus Catatan
-        </button>
-        <div style="display: flex; gap: 10px; margin-left: auto;">
-          <button type="button" onclick="closeModal('modalTaskNote')" class="btn btn-secondary">Batal</button>
-          <button type="submit" class="btn btn-primary">Simpan Catatan</button>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+        <div class="form-group">
+          <label for="inputTaskDeadlineDate">Tanggal Deadline</label>
+          <input type="date" id="inputTaskDeadlineDate" name="deadline_date" required>
+        </div>
+        <div class="form-group">
+          <label for="inputTaskDeadlineTime">Jam Deadline (Opsional)</label>
+          <input type="time" id="inputTaskDeadlineTime" name="deadline_time" placeholder="23:59">
+          <small style="color: var(--text-dim); margin-top: 3px;">Kosong = 23:59 WIB</small>
         </div>
       </div>
-    </form>
-    <form id="formClearTaskNote" method="POST" style="display: none;">
-      <input type="hidden" name="return_to" value="<%= subPath %>">
+
+      <div class="form-group" id="taskBroadcastWrap" style="margin-top: 6px; background: rgba(0,0,0,0.2); padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border-soft);">
+        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 0;">
+          <input type="checkbox" id="chkTaskBroadcast" name="broadcast_announcement" checked value="on" style="cursor: pointer; width: 16px; height: 16px;">
+          <span style="font-size: 0.85rem; color: #fff;"><svg class="ic"><use href="#ic-megaphone"/></svg> Kirim pengumuman ke Grup Kelas WhatsApp</span>
+        </label>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px;">
+        <button type="button" onclick="closeModal('modalTaskNote')" class="btn btn-secondary">Tutup</button>
+        <button type="submit" id="btnSubmitTask" class="btn btn-primary">Tambah Tugas</button>
+      </div>
     </form>
   </div>
 </div>
@@ -954,27 +999,91 @@
     openModal('modalEditSchedule');
   }
 
+  const SCHEDULE_TASKS_MAP = <%- JSON.stringify(
+    (schedules || []).reduce((acc, s) => {
+      acc[String(s.id)] = Array.isArray(s.tasks) ? s.tasks : [];
+      return acc;
+    }, {})
+  ) %>;
+  const SCHEDULE_SUBPATH = <%- JSON.stringify(subPath) %>;
   let currentTaskScheduleId = null;
+
+  function escapeTaskHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  function resetTaskFormMode() {
+    if (!currentTaskScheduleId) return;
+    document.getElementById('formTaskNote').action = '/schedules/tasks/' + currentTaskScheduleId + '/add';
+    document.getElementById('taskFormHeading').textContent = 'Tambah Tugas Baru';
+    document.getElementById('btnSubmitTask').textContent = 'Tambah Tugas';
+    document.getElementById('btnCancelEditTask').style.display = 'none';
+    document.getElementById('taskBroadcastWrap').style.display = 'block';
+    document.getElementById('chkTaskBroadcast').checked = true;
+    document.getElementById('inputTaskNote').value = '';
+    document.getElementById('inputTaskDeadlineDate').value = '';
+    document.getElementById('inputTaskDeadlineTime').value = '';
+  }
+
+  function startEditTask(taskId) {
+    const list = SCHEDULE_TASKS_MAP[String(currentTaskScheduleId)] || [];
+    const task = list.find(t => Number(t.id) === Number(taskId));
+    if (!task) return;
+
+    document.getElementById('formTaskNote').action = '/schedules/tasks/' + task.id + '/edit';
+    document.getElementById('taskFormHeading').textContent = 'Edit Tugas #' + task.id;
+    document.getElementById('btnSubmitTask').textContent = 'Simpan Perubahan';
+    document.getElementById('btnCancelEditTask').style.display = 'inline-flex';
+    document.getElementById('taskBroadcastWrap').style.display = 'none';
+    document.getElementById('inputTaskNote').value = task.note || '';
+    document.getElementById('inputTaskDeadlineDate').value = String(task.deadline_date || '').slice(0, 10);
+    document.getElementById('inputTaskDeadlineTime').value = task.has_custom_time ? String(task.deadline_time || '').slice(0, 5) : '';
+    document.getElementById('inputTaskNote').focus();
+  }
 
   function openTaskModal(btn) {
     const ds = btn.dataset;
     currentTaskScheduleId = ds.id;
-    document.getElementById('formTaskNote').action = '/schedules/task-note/' + ds.id;
     document.getElementById('taskCourseName').textContent = ds.course;
-    document.getElementById('inputTempNote').value = ds.tempnote || '';
 
-    const delBtn = document.getElementById('btnDeleteTaskNote');
-    delBtn.style.display = (ds.tempnote && ds.tempnote.trim() !== '') ? 'inline-flex' : 'none';
-    openModal('modalTaskNote');
-  }
+    const list = SCHEDULE_TASKS_MAP[String(ds.id)] || [];
+    document.getElementById('taskCountLabel').textContent = String(list.length);
+    const container = document.getElementById('taskListContainer');
 
-  function clearTaskNote() {
-    if (!currentTaskScheduleId) return;
-    if (confirm('Hapus catatan tugas 1x pakai untuk matkul ini?')) {
-      const f = document.getElementById('formClearTaskNote');
-      f.action = '/schedules/task-note/' + currentTaskScheduleId + '/clear';
-      f.submit();
+    if (list.length === 0) {
+      container.innerHTML = '<div style="font-size: 0.82rem; color: var(--text-dim); text-align: center; padding: 12px; background: rgba(255,255,255,0.03); border-radius: 8px; border: 1px dashed rgba(255,255,255,0.12);">Belum ada tugas aktif untuk mata kuliah ini.</div>';
+    } else {
+      container.innerHTML = list.map(t => {
+        const jam = String(t.deadline_time || '23:59:00').slice(0, 5);
+        const urgent = t.days_left === 0 || t.days_left === 1;
+        const badgeBg = urgent ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)';
+        const badgeCol = urgent ? '#fca5a5' : '#fde047';
+        return (
+          '<div style="padding: 10px 12px; border-radius: 8px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; gap: 10px; align-items: flex-start;">' +
+            '<div style="min-width: 0; flex: 1;">' +
+              '<div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 4px;">' +
+                '<span style="font-size: 0.7rem; color: var(--text-dim); font-weight: 700;">#' + t.id + '</span>' +
+                '<span style="font-size: 0.7rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; background:' + badgeBg + '; color:' + badgeCol + ';">' + escapeTaskHtml(t.countdown_label || '') + '</span>' +
+                '<span style="font-size: 0.73rem; color: var(--text-muted);">' + escapeTaskHtml(t.deadline_date) + ' · ' + escapeTaskHtml(jam) + ' WIB</span>' +
+              '</div>' +
+              '<div style="font-size: 0.85rem; color: #fff; line-height: 1.4; word-break: break-word;">' + escapeTaskHtml(t.note) + '</div>' +
+            '</div>' +
+            '<div style="display: flex; gap: 6px; flex-shrink: 0;">' +
+              '<button type="button" class="btn btn-secondary btn-sm" style="padding: 4px 8px; font-size: 0.74rem;" onclick="startEditTask(' + t.id + ')" title="Edit"><svg class="ic"><use href="#ic-edit"/></svg></button>' +
+              '<form action="/schedules/tasks/' + t.id + '/delete" method="POST" onsubmit="return confirm(\'Hapus tugas #' + t.id + '?\');" style="margin: 0;">' +
+                '<input type="hidden" name="return_to" value="' + escapeTaskHtml(SCHEDULE_SUBPATH) + '">' +
+                '<button type="submit" class="btn btn-danger btn-sm" style="padding: 4px 8px; font-size: 0.74rem;" title="Hapus"><svg class="ic"><use href="#ic-trash"/></svg></button>' +
+              '</form>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join('');
     }
+
+    resetTaskFormMode();
+    openModal('modalTaskNote');
   }
 
   let currentStatusOrigTimes = { start: '', end: '' };

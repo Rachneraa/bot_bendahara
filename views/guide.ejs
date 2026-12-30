@@ -249,10 +249,16 @@
             <td>Menyimpan catatan tugas atau barang bawaan khusus untuk perkuliahan mendatang (khusus Admin). Catatan ini <strong>hanya berlaku 1x</strong> dan akan <strong>otomatis terhapus</strong> begitu jam selesai kuliah lewat.</td>
           </tr>
           <tr>
-            <td><span class="badge" style="background: rgba(234, 179, 8, 0.15); color: #facc15;">Tugas 1x</span></td>
-            <td><code>!bot tugas hapus &lt;matkul/id&gt;</code></td>
-            <td><code>!bot tugas hapus kalkulus</code><br><code>!bot tugas hapus 1</code></td>
-            <td>Menghapus / mereset catatan tugas atau bawaan mata kuliah sebelum waktu kuliah selesai (khusus Admin).</td>
+            <td><span class="badge" style="background: rgba(234, 179, 8, 0.15); color: #facc15;">Tugas</span></td>
+            <td><code>!bot tugas &lt;matkul&gt; &lt;catatan&gt; &lt;tanggal&gt; [jam]</code></td>
+            <td><code>!bot tugas kalkulus kumpulkan bab 3 31/12 18:00</code><br><code>!bot tugas algoritma laporan besok</code></td>
+            <td>Menambah tugas ber-deadline (boleh &gt;1 tugas per matkul). Bot mengingatkan setiap hari pukul <strong>19:00 WIB</strong> sampai hari deadline. Jika diketik di Grup Tes atau DM, bot membalas konfirmasi lalu meneruskan pengumuman ke Grup Kelas Utama.</td>
+          </tr>
+          <tr>
+            <td><span class="badge" style="background: rgba(234, 179, 8, 0.15); color: #facc15;">Tugas</span></td>
+            <td><code>!bot tugas hapus &lt;ID&gt;</code></td>
+            <td><code>!bot tugas hapus 3</code></td>
+            <td>Menghapus tugas berdasarkan ID yang tampil pada daftar <code>!bot tugas</code> (khusus Admin).</td>
           </tr>
 
           <!-- Status Kuliah Khusus (Batal / Online / Pindah) -->

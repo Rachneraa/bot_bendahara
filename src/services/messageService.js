@@ -1,5 +1,5 @@
 import { query } from '../../config/database.js';
-import { formatTime } from '../utils/formatter.js';
+import { formatTime, formatDateIndo } from '../utils/formatter.js';
 
 export async function getTemplates() {
   return await query('SELECT * FROM message_templates ORDER BY key_name ASC');
@@ -253,14 +253,16 @@ export async function resolveBroadcastVariables(rawText, { kasService, jadwalSer
   }
 
   if (has('tugas_aktif')) {
-    const all = await jadwalService.getAllSchedules(true);
-    const withTasks = (all || []).filter(s => s.temp_note && s.temp_note.trim());
-    if (withTasks.length === 0) {
+    const activeTasks = await jadwalService.getActiveTasks();
+    if (!activeTasks || activeTasks.length === 0) {
       replaceTag('tugas_aktif', '_Tidak ada catatan tugas aktif saat ini._');
     } else {
-      const lines = withTasks.map((s, i) =>
-        `${i + 1}. *${s.course_name}* (${(s.day_of_week || '').toUpperCase()}): ${s.temp_note.trim()}`
-      ).join('\n');
+      const lines = activeTasks.map((t, i) => {
+        const dlTime = formatTime(t.deadline_time || '23:59:00');
+        const dlDate = t.deadline_date ? formatDateIndo(new Date(`${t.deadline_date}T00:00:00`)) : '-';
+        const cd = t.countdown_label ? ` (${t.countdown_label})` : '';
+        return `${i + 1}. *${t.course_name}* — ${t.note}\n   ⏳ DL: ${dlDate}, ${dlTime} WIB${cd}`;
+      }).join('\n');
       replaceTag('tugas_aktif', lines);
     }
   }
@@ -316,6 +318,47 @@ export async function resolveBroadcastVariables(rawText, { kasService, jadwalSer
   return text;
 }
 
+export function buildDailyTasksReminderMessage(tasks = []) {
+  const lines = tasks.map((t, idx) => {
+    const dlDate = t.deadline_date
+      ? formatDateIndo(new Date(`${String(t.deadline_date).slice(0, 10)}T00:00:00`))
+      : '-';
+    const dlTime = formatTime(t.deadline_time || '23:59:00');
+    const cd = t.countdown_label || '';
+    const urgencyIcon = t.days_left === 0 ? '🔥' : (t.days_left === 1 ? '⚠️' : '⏳');
+    return (
+      `${idx + 1}. 📖 *${t.course_name}*\n` +
+      `   📌 ${t.note}\n` +
+      `   ${urgencyIcon} Deadline: *${dlDate}*, *${dlTime} WIB* (*${cd}*)`
+    );
+  }).join('\n\n');
+
+  return (
+    `📚 *PENGINGAT TUGAS HARIAN (19:00 WIB)* 📚\n\n` +
+    `Halo rekan-rekan, berikut daftar tugas aktif yang belum melewati deadline:\n\n` +
+    `${lines}\n\n` +
+    `Semangat mengerjakan tugasnya, jangan sampai lewat deadline! 🚀\n` +
+    `_Ketik \`!bot tugas\` kapan saja untuk cek daftar tugas terbaru._`
+  );
+}
+
+export function buildNewTaskAnnouncementMessage(schedule, task) {
+  const dlDate = task.deadline_date
+    ? formatDateIndo(new Date(`${String(task.deadline_date).slice(0, 10)}T00:00:00`))
+    : '-';
+  const dlTime = formatTime(task.deadline_time || '23:59:00');
+  const cd = task.countdown_label ? ` (${task.countdown_label})` : '';
+
+  return (
+    `📢 *PENGUMUMAN: TUGAS BARU* 📌\n\n` +
+    `📖 *Mata Kuliah* : *${schedule.course_name}*\n` +
+    `👩‍🏫 *Dosen*       : ${schedule.lecturer}\n` +
+    `📌 *Tugas*       : ${task.note}\n` +
+    `⏳ *Deadline*    : *${dlDate}*, *${dlTime} WIB*${cd}\n\n` +
+    `_Bot akan mengingatkan tugas ini setiap hari pukul 19:00 WIB sampai hari deadline._ 🚀`
+  );
+}
+
 export default {
   getTemplates,
   getTemplate,
@@ -326,5 +369,7 @@ export default {
   renderTemplate,
   buildReminderMessage,
   buildDailyScheduleMessage,
+  buildDailyTasksReminderMessage,
+  buildNewTaskAnnouncementMessage,
   resolveBroadcastVariables
 };

@@ -1081,6 +1081,71 @@ router.post('/schedules/task-note/:id/clear', requireAuth, requireRole('admin', 
   }
 });
 
+// Tambah tugas baru ber-deadline untuk mata kuliah tertentu
+router.post('/schedules/tasks/:scheduleId/add', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/harian');
+  try {
+    const { scheduleId } = req.params;
+    const { note, deadline_date, deadline_time, broadcast_announcement } = req.body;
+    const { task, schedule } = await jadwalService.addScheduleTask({
+      schedule_id: scheduleId,
+      note,
+      deadline_date,
+      deadline_time,
+      created_by: req.session?.user?.username || 'web'
+    });
+
+    if (broadcast_announcement) {
+      const targetGroupJid = await messageService.getSetting('target_group_jid');
+      if (targetGroupJid) {
+        const annText = messageService.buildNewTaskAnnouncementMessage(schedule, task);
+        try {
+          if (bridgeService.isBridgeMode()) {
+            await bridgeService.callRemoteBot('/api/bridge/send', 'POST', {
+              targetGroupJid,
+              messageText: annText,
+              mentionAll: true
+            });
+          } else {
+            await sendGroupNotification(targetGroupJid, annText, true);
+          }
+        } catch (e) {
+          console.warn('[WEB] Gagal kirim broadcast WA tugas baru:', e.message);
+        }
+      }
+    }
+
+    res.redirect(dest + '?success=' + encodeURIComponent(`Tugas baru untuk ${schedule.course_name} berhasil ditambahkan!`));
+  } catch (err) {
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
+  }
+});
+
+// Edit tugas ber-deadline
+router.post('/schedules/tasks/:taskId/edit', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/harian');
+  try {
+    const { taskId } = req.params;
+    const { note, deadline_date, deadline_time } = req.body;
+    await jadwalService.updateScheduleTask(taskId, { note, deadline_date, deadline_time });
+    res.redirect(dest + '?success=' + encodeURIComponent('Tugas berhasil diperbarui!'));
+  } catch (err) {
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
+  }
+});
+
+// Hapus satu tugas ber-deadline
+router.post('/schedules/tasks/:taskId/delete', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
+  const dest = resolveScheduleRedirect(req, '/schedules/harian');
+  try {
+    const { taskId } = req.params;
+    await jadwalService.deleteScheduleTask(taskId);
+    res.redirect(dest + '?success=' + encodeURIComponent('Tugas berhasil dihapus!'));
+  } catch (err) {
+    res.redirect(dest + '?error=' + encodeURIComponent(err.message));
+  }
+});
+
 router.post('/schedules/status/:id', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
     const { id } = req.params;

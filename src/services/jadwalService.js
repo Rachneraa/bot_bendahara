@@ -210,12 +210,172 @@ async function resetH3ReminderIfNeeded(scheduleId, targetDate, newStartTime, now
 }
 
 /**
+ * Format Date / string tanggal menjadi 'YYYY-MM-DD' lokal.
+ */
+export function formatDateYmd(dateInput) {
+  if (!dateInput) return '';
+  if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateInput.trim())) {
+    return dateInput.trim().slice(0, 10);
+  }
+  const dt = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(dt.getTime())) return '';
+  const yyyy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * Menghitung sisa hari kalender dari `now` sampai `deadlineDate` ('YYYY-MM-DD')
+ * serta label yang ramah dibaca ("Hari Ini!", "Besok (H-1)", "H-3", dll.).
+ */
+export function getDeadlineCountdown(deadlineDate, now = new Date()) {
+  const ymd = formatDateYmd(deadlineDate);
+  if (!ymd) return { daysLeft: null, label: '' };
+  const todayYmd = formatDateYmd(now);
+  const [ty, tm, td] = todayYmd.split('-').map(Number);
+  const [dy, dm, dd] = ymd.split('-').map(Number);
+  const todayUtc = Date.UTC(ty, tm - 1, td);
+  const deadlineUtc = Date.UTC(dy, dm - 1, dd);
+  const daysLeft = Math.round((deadlineUtc - todayUtc) / 86400000);
+
+  let label = '';
+  if (daysLeft < 0) label = `Lewat ${Math.abs(daysLeft)} hari`;
+  else if (daysLeft === 0) label = 'Hari Ini!';
+  else if (daysLeft === 1) label = 'Besok (H-1)';
+  else label = `H-${daysLeft}`;
+
+  return { daysLeft, label };
+}
+
+/**
+ * Migrasi otomatis idempoten untuk tabel `schedule_tasks` dan memindahkan `schedules.temp_note` lama yang masih aktif.
+ */
+export async function ensureScheduleTasksSchema() {
+  try {
+    await query(`
+      CREATE TABLE IF NOT EXISTS \`schedule_tasks\` (
+        \`id\` INT AUTO_INCREMENT PRIMARY KEY,
+        \`schedule_id\` INT NOT NULL,
+        \`note\` TEXT NOT NULL,
+        \`deadline_date\` DATE NOT NULL,
+        \`deadline_time\` TIME NOT NULL DEFAULT '23:59:00',
+        \`has_custom_time\` BOOLEAN NOT NULL DEFAULT FALSE,
+        \`created_by\` VARCHAR(100) NULL,
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX \`idx_schedule_id\` (\`schedule_id\`),
+        INDEX \`idx_deadline\` (\`deadline_date\`, \`deadline_time\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // Migrasi 1x temp_note lama yang masih belum expired ke schedule_tasks
+    const legacyRows = await query(`
+      SELECT id, temp_note, temp_note_date, end_time
+      FROM schedules
+      WHERE temp_note IS NOT NULL AND TRIM(temp_note) != ''
+        AND temp_note_date IS NOT NULL
+        AND TIMESTAMP(CONCAT(DATE_FORMAT(temp_note_date, '%Y-%m-%d'), ' ', COALESCE(end_time, '23:59:00'))) > NOW()
+    `);
+    for (const row of legacyRows) {
+      const ymd = formatDateYmd(row.temp_note_date);
+      const t = row.end_time ? String(row.end_time).slice(0, 8) : '23:59:00';
+      await query(
+        `INSERT INTO schedule_tasks (schedule_id, note, deadline_date, deadline_time, has_custom_time, created_by)
+         VALUES (?, ?, ?, ?, 1, 'migrasi_temp_note')`,
+        [row.id, row.temp_note.trim(), ymd, t]
+      );
+      await query('UPDATE schedules SET temp_note = NULL, temp_note_date = NULL WHERE id = ?', [row.id]);
+    }
+    if (legacyRows.length > 0) {
+      console.log(`[JADWAL] Berhasil memigrasikan ${legacyRows.length} tugas lama ke tabel schedule_tasks.`);
+    }
+    return true;
+  } catch (err) {
+    console.error('[JADWAL] Gagal memastikan tabel schedule_tasks:', err.message);
+    return false;
+  }
+}
+
+/**
+ * Menghapus otomatis tugas yang sudah melewati tanggal + jam deadline.
+ */
+export async function cleanExpiredTasks() {
+  try {
+    await query(`
+      DELETE FROM schedule_tasks
+      WHERE TIMESTAMP(CONCAT(DATE_FORMAT(deadline_date, '%Y-%m-%d'), ' ', COALESCE(deadline_time, '23:59:00'))) <= NOW()
+    `);
+  } catch (err) {
+    // Jika tabel belum dibuat pada environment lama, jangan memblokir query jadwal
+    if (!String(err.message || '').includes("doesn't exist")) {
+      console.error('[JADWAL] Error cleaning expired tasks:', err.message);
+    }
+  }
+}
+
+/**
+ * Melampirkan array `tasks` aktif dan ringkasan `temp_note` ke daftar jadwal.
+ */
+async function attachTasksToSchedules(schedules) {
+  if (!Array.isArray(schedules) || schedules.length === 0) return schedules;
+  const ids = schedules.map(s => s.id).filter(Boolean);
+  if (ids.length === 0) return schedules;
+
+  let taskRows = [];
+  try {
+    const placeholders = ids.map(() => '?').join(',');
+    taskRows = await query(
+      `SELECT id, schedule_id, note, DATE_FORMAT(deadline_date, '%Y-%m-%d') AS deadline_date,
+              TIME_FORMAT(deadline_time, '%H:%i:%s') AS deadline_time, has_custom_time, created_by, created_at
+       FROM schedule_tasks
+       WHERE schedule_id IN (${placeholders})
+       ORDER BY deadline_date ASC, deadline_time ASC, id ASC`,
+      ids
+    );
+  } catch (_) {
+    return schedules.map(s => ({ ...s, tasks: [] }));
+  }
+
+  const now = new Date();
+  const bySchedule = new Map();
+  for (const t of taskRows) {
+    const cd = getDeadlineCountdown(t.deadline_date, now);
+    const enriched = {
+      ...t,
+      has_custom_time: Boolean(t.has_custom_time),
+      days_left: cd.daysLeft,
+      countdown_label: cd.label
+    };
+    if (!bySchedule.has(t.schedule_id)) bySchedule.set(t.schedule_id, []);
+    bySchedule.get(t.schedule_id).push(enriched);
+  }
+
+  return schedules.map(s => {
+    const tasks = bySchedule.get(s.id) || [];
+    const summaryNote = tasks.length > 0
+      ? tasks.map(t => {
+          const dl = `${t.deadline_date}${t.has_custom_time ? ' ' + formatTime(t.deadline_time) : ''}`;
+          return `${t.note} (DL: ${dl} · ${t.countdown_label})`;
+        }).join(' | ')
+      : s.temp_note;
+    return {
+      ...s,
+      tasks,
+      temp_note: summaryNote || null
+    };
+  });
+}
+
+/**
  * Membersihkan otomatis catatan tugas 1x dan status perkuliahan khusus (batal/online/ganti_jam/pindah)
  * setelah jam selesai perkuliahan lewat.
  */
 export async function cleanExpiredOverrides() {
   try {
-    // 1. Bersihkan temp_note yang sudah lewat
+    // 1. Bersihkan tugas ber-deadline yang sudah lewat
+    await cleanExpiredTasks();
+
+    // 1b. Bersihkan temp_note legacy yang sudah lewat
     await query(`
       UPDATE schedules 
       SET temp_note = NULL, temp_note_date = NULL 
@@ -258,18 +418,21 @@ export async function getAllSchedules(isActiveOnly = false) {
     : `SELECT * FROM schedules ORDER BY 
         FIELD(day_of_week, 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu', 'minggu'), 
         start_time ASC`;
-  return await query(sql);
+  const rows = await query(sql);
+  return await attachTasksToSchedules(rows);
 }
 
 export async function getScheduleById(id) {
   const rows = await query('SELECT * FROM schedules WHERE id = ?', [id]);
-  return rows[0] || null;
+  if (!rows[0]) return null;
+  const enriched = await attachTasksToSchedules([rows[0]]);
+  return enriched[0] || null;
 }
 
 export async function getTodaySchedules(customDay = null) {
   await cleanExpiredOverrides();
   const day = (customDay || getIndonesianDayName()).toLowerCase().trim();
-  return await query(`
+  const rows = await query(`
     SELECT * FROM schedules 
     WHERE is_active = TRUE 
       AND (
@@ -283,6 +446,7 @@ export async function getTodaySchedules(customDay = null) {
         ELSE start_time 
       END ASC
   `, [day, day, day]);
+  return await attachTasksToSchedules(rows);
 }
 
 export async function addSchedule({ day_of_week, start_time, end_time, course_name, lecturer, note = '' }) {
@@ -327,6 +491,9 @@ export async function updateSchedule(id, { day_of_week, start_time, end_time, co
 }
 
 export async function deleteSchedule(id) {
+  await query(`
+    DELETE FROM schedule_tasks WHERE schedule_id = ?
+  `, [id]).catch(() => {});
   await query('DELETE FROM schedules WHERE id = ?', [id]);
 }
 
@@ -453,8 +620,98 @@ export async function markReminderSent(schedule_id, reminder_type, reminder_date
 }
 
 /**
- * Menyimpan catatan tugas / barang bawaan sementara (1x pakai).
- * Menghitung tanggal target pertemuan berikutnya secara otomatis.
+ * Menambah tugas baru ber-deadline untuk mata kuliah tertentu (mendukung >1 tugas per matkul).
+ */
+export async function addScheduleTask({ schedule_id, note, deadline_date, deadline_time = null, created_by = null }) {
+  const schedule = await getScheduleById(schedule_id);
+  if (!schedule) throw new Error('Jadwal perkuliahan tidak ditemukan.');
+
+  const cleanNote = String(note || '').trim();
+  if (!cleanNote) throw new Error('Catatan tugas wajib diisi.');
+
+  const cleanDate = formatDateYmd(deadline_date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    throw new Error('Tanggal deadline tidak valid (gunakan format YYYY-MM-DD).');
+  }
+
+  const rawTime = String(deadline_time || '').trim();
+  const hasCustomTime = Boolean(rawTime);
+  const cleanTime = hasCustomTime ? normalizeDbTime(rawTime) : '23:59:00';
+  if (hasCustomTime && !cleanTime) {
+    throw new Error('Format jam deadline tidak valid (gunakan HH:mm).');
+  }
+
+  const res = await query(
+    `INSERT INTO schedule_tasks (schedule_id, note, deadline_date, deadline_time, has_custom_time, created_by)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [schedule.id, cleanNote, cleanDate, cleanTime, hasCustomTime ? 1 : 0, created_by]
+  );
+
+  const task = await getTaskById(res.insertId);
+  return { task, schedule };
+}
+
+export async function getTaskById(taskId) {
+  const rows = await query(
+    `SELECT t.id, t.schedule_id, t.note,
+            DATE_FORMAT(t.deadline_date, '%Y-%m-%d') AS deadline_date,
+            TIME_FORMAT(t.deadline_time, '%H:%i:%s') AS deadline_time,
+            t.has_custom_time, t.created_by, t.created_at,
+            s.course_name, s.lecturer, s.day_of_week, s.start_time, s.end_time, s.note AS schedule_note
+     FROM schedule_tasks t
+     JOIN schedules s ON s.id = t.schedule_id
+     WHERE t.id = ?
+     LIMIT 1`,
+    [taskId]
+  );
+  if (!rows[0]) return null;
+  const cd = getDeadlineCountdown(rows[0].deadline_date);
+  return {
+    ...rows[0],
+    has_custom_time: Boolean(rows[0].has_custom_time),
+    days_left: cd.daysLeft,
+    countdown_label: cd.label
+  };
+}
+
+export async function updateScheduleTask(taskId, { note, deadline_date, deadline_time = null }) {
+  const existing = await getTaskById(taskId);
+  if (!existing) throw new Error('Tugas tidak ditemukan.');
+
+  const cleanNote = String(note || '').trim();
+  if (!cleanNote) throw new Error('Catatan tugas wajib diisi.');
+
+  const cleanDate = formatDateYmd(deadline_date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    throw new Error('Tanggal deadline tidak valid (gunakan format YYYY-MM-DD).');
+  }
+
+  const rawTime = String(deadline_time || '').trim();
+  const hasCustomTime = Boolean(rawTime);
+  const cleanTime = hasCustomTime ? normalizeDbTime(rawTime) : '23:59:00';
+  if (hasCustomTime && !cleanTime) {
+    throw new Error('Format jam deadline tidak valid (gunakan HH:mm).');
+  }
+
+  await query(
+    `UPDATE schedule_tasks
+     SET note = ?, deadline_date = ?, deadline_time = ?, has_custom_time = ?
+     WHERE id = ?`,
+    [cleanNote, cleanDate, cleanTime, hasCustomTime ? 1 : 0, taskId]
+  );
+
+  return await getTaskById(taskId);
+}
+
+export async function deleteScheduleTask(taskId) {
+  const existing = await getTaskById(taskId);
+  if (!existing) throw new Error('Tugas tidak ditemukan.');
+  await query('DELETE FROM schedule_tasks WHERE id = ?', [taskId]);
+  return existing;
+}
+
+/**
+ * Menyimpan catatan tugas / barang bawaan (kompatibilitas mundur → simpan ke schedule_tasks).
  */
 export async function setTempNote(id, note) {
   const schedule = await getScheduleById(id);
@@ -467,23 +724,26 @@ export async function setTempNote(id, note) {
   }
 
   const targetDate = calculateNextMeetingDate(schedule.day_of_week, schedule.end_time);
-  await query(`
-    UPDATE schedules 
-    SET temp_note = ?, temp_note_date = ? 
-    WHERE id = ?
-  `, [cleanNote, targetDate, id]);
+  const { task } = await addScheduleTask({
+    schedule_id: id,
+    note: cleanNote,
+    deadline_date: targetDate,
+    deadline_time: schedule.end_time
+  });
 
   return {
     schedule: { ...schedule, temp_note: cleanNote, temp_note_date: targetDate },
+    task,
     temp_note: cleanNote,
     temp_note_date: targetDate
   };
 }
 
 /**
- * Menghapus/mereset catatan tugas sementara
+ * Menghapus/mereset seluruh catatan tugas sementara untuk jadwal tertentu.
  */
 export async function clearTempNote(id) {
+  await query('DELETE FROM schedule_tasks WHERE schedule_id = ?', [id]).catch(() => {});
   await query(`
     UPDATE schedules 
     SET temp_note = NULL, temp_note_date = NULL 
@@ -492,19 +752,54 @@ export async function clearTempNote(id) {
 }
 
 /**
- * Mendapatkan semua tugas / bawaan yang masih aktif (belum expired)
+ * Mendapatkan semua tugas ber-deadline yang masih aktif (diurutkan dari deadline terdekat).
  */
-export async function getActiveTasks() {
-  await cleanExpiredTempNotes();
-  return await query(`
-    SELECT * FROM schedules 
-    WHERE is_active = TRUE 
-      AND temp_note IS NOT NULL 
-      AND TRIM(temp_note) != ''
-    ORDER BY 
-      temp_note_date ASC,
-      start_time ASC
+export async function getActiveTasks(now = new Date()) {
+  await cleanExpiredTasks();
+  const rows = await query(`
+    SELECT t.id, t.schedule_id, t.note,
+           DATE_FORMAT(t.deadline_date, '%Y-%m-%d') AS deadline_date,
+           TIME_FORMAT(t.deadline_time, '%H:%i:%s') AS deadline_time,
+           t.has_custom_time, t.created_by, t.created_at,
+           s.course_name, s.lecturer, s.day_of_week, s.start_time, s.end_time, s.note AS schedule_note
+    FROM schedule_tasks t
+    JOIN schedules s ON s.id = t.schedule_id
+    WHERE s.is_active = TRUE
+    ORDER BY t.deadline_date ASC, t.deadline_time ASC, t.id ASC
   `);
+  return rows.map(r => {
+    const cd = getDeadlineCountdown(r.deadline_date, now);
+    return {
+      ...r,
+      has_custom_time: Boolean(r.has_custom_time),
+      days_left: cd.daysLeft,
+      countdown_label: cd.label
+    };
+  });
+}
+
+/**
+ * Cek apakah pengingat tugas harian jam 19:00 WIB perlu dikirim hari ini.
+ */
+export async function getPendingDailyTaskReminder(now = new Date()) {
+  const currentHour = now.getHours();
+  const currentMinute = now.getMinutes();
+  if (!(currentHour === 19 && currentMinute >= 0 && currentMinute <= 5)) {
+    return null;
+  }
+
+  const todayDateStr = formatDateYmd(now);
+  const alreadySent = await isReminderSent(0, 'reminder_tasks_daily', todayDateStr);
+  if (alreadySent) return null;
+
+  const tasks = await getActiveTasks(now);
+  if (!tasks || tasks.length === 0) return null;
+
+  return {
+    type: 'reminder_tasks_daily',
+    tasks,
+    todayDateStr
+  };
 }
 
 /**
@@ -889,6 +1184,15 @@ export default {
   calculateNextMeetingDate,
   cleanExpiredTempNotes,
   cleanExpiredOverrides,
+  ensureScheduleTasksSchema,
+  cleanExpiredTasks,
+  formatDateYmd,
+  getDeadlineCountdown,
+  addScheduleTask,
+  getTaskById,
+  updateScheduleTask,
+  deleteScheduleTask,
+  getPendingDailyTaskReminder,
   setTempNote,
   clearTempNote,
   getActiveTasks,

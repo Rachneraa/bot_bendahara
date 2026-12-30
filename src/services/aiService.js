@@ -249,6 +249,7 @@ export async function buildClassSystemContext({
     allSchedules,
     examSchedules,
     sweatWeek,
+    activeTasks,
     saldoSummary,
     activePeriod
   ] = await Promise.all([
@@ -256,6 +257,7 @@ export async function buildClassSystemContext({
     jadwalService.getAllSchedules(true),
     jadwalService.getExamSchedules(null, true),
     jadwalService.getSweatWeekConfig(now),
+    jadwalService.getActiveTasks(now),
     kasService.getSaldoSummary(),
     kasService.getActiveKasPeriod()
   ]);
@@ -317,6 +319,10 @@ export async function buildClassSystemContext({
     `- [${(ex.exam_type || 'uts').toUpperCase()}] ${ex.course_name} | Tgl: ${String(ex.exam_date).slice(0, 10)} | Jam: ${formatter.formatTime(ex.start_time)}-${formatter.formatTime(ex.end_time)} | Ruang: ${ex.room} | Sifat: ${ex.exam_format || 'Tatap Muka'}${ex.notes ? ` | Catatan: ${ex.notes}` : ''}`
   ).join('\n') || '- Belum ada jadwal ujian terdaftar.';
 
+  const activeTaskLines = (activeTasks || []).map(t =>
+    `- [#${t.id}] ${t.course_name}: ${t.note} | Deadline: ${t.deadline_date} ${formatter.formatTime(t.deadline_time || '23:59:00')} WIB (${t.countdown_label})`
+  ).join('\n') || '- Belum ada tugas ber-deadline aktif.';
+
   return `Kamu adalah Asisten AI untuk Dashboard Chika Bot (Kelas Informatika UNIKOM).
 Jawab dengan bahasa Indonesia yang jelas, ringkas, dan akurat sesuai data kelas berikut.
 
@@ -326,6 +332,9 @@ KAS KELAS: Sisa Saldo ${formatter.formatRupiah(saldoSummary.saldo)} (Periode akt
 
 JADWAL KULIAH HARI INI (${todayDay.toUpperCase()}):
 ${todayLines}
+
+TUGAS BER-DEADLINE AKTIF (DIINGATKAN TIAP 19:00 WIB):
+${activeTaskLines}
 
 JADWAL KULIAH MINGGUAN:
 ${weeklyLines}

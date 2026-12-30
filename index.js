@@ -32,6 +32,7 @@ process.on('exit', (code) => {
 import { initDatabase, createMySqlSessionStore } from './config/database.js';
 import { initBaileys, botState } from './src/bot/baileys.js';
 import { startScheduler } from './src/services/scheduler.js';
+import jadwalService from './src/services/jadwalService.js';
 import userService from './src/services/userService.js';
 import webRoutes from './src/routes/webRoutes.js';
 
@@ -90,6 +91,7 @@ async function bootstrap() {
     console.warn('[SERVER] Database MySQL belum siap, aplikasi tetap berjalan dalam mode terbatas.');
   } else {
     await userService.ensureUsersRoleSchema();
+    await jadwalService.ensureScheduleTasksSchema();
   }
 
   // 2. Jalankan Server Web Express

@@ -96,7 +96,21 @@ CREATE TABLE IF NOT EXISTS `schedules` (
   INDEX `idx_day_time` (`day_of_week`, `start_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 8. Tabel Reminder Logs (Mencegah Notifikasi Ganda / Spam)
+-- 8. Tabel Schedule Tasks (Daftar Tugas Ber-Deadline per Mata Kuliah)
+CREATE TABLE IF NOT EXISTS `schedule_tasks` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `schedule_id` INT NOT NULL,
+  `note` TEXT NOT NULL,
+  `deadline_date` DATE NOT NULL,
+  `deadline_time` TIME NOT NULL DEFAULT '23:59:00',
+  `has_custom_time` BOOLEAN NOT NULL DEFAULT FALSE,
+  `created_by` VARCHAR(100) NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_schedule_id` (`schedule_id`),
+  INDEX `idx_deadline` (`deadline_date`, `deadline_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 9. Tabel Reminder Logs (Mencegah Notifikasi Ganda / Spam)
 CREATE TABLE IF NOT EXISTS `reminder_logs` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `schedule_id` INT NOT NULL DEFAULT 0,
