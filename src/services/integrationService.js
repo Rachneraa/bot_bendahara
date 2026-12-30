@@ -534,6 +534,7 @@ function htmlToCleanText(html = '') {
 function cleanPlainTextEmail(text = '') {
   return String(text || '')
     .replace(/\r\n/g, '\n')
+    .replace(/\s*Jangan pernah membalas email ke akun alamat email ini[\s\S]*$/i, '')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -772,6 +773,256 @@ export async function fetchRecentGmail(messageService, { limit = 8, unseenOnly =
   }));
 
   return { connected: true, user, emails };
+}
+
+const gmailIdleState = {
+  socket: null,
+  active: false,
+  stopping: false,
+  reconnectTimer: null,
+  keepaliveTimer: null,
+  backoffMs: 15000,
+  messageService: null,
+  onNewMail: null,
+  lastExistsCount: null
+};
+
+export function isGmailIdleActive() {
+  return Boolean(gmailIdleState.active && gmailIdleState.socket && !gmailIdleState.socket.destroyed);
+}
+
+export function stopGmailIdleWatcher() {
+  gmailIdleState.stopping = true;
+  gmailIdleState.active = false;
+  if (gmailIdleState.reconnectTimer) {
+    clearTimeout(gmailIdleState.reconnectTimer);
+    gmailIdleState.reconnectTimer = null;
+  }
+  if (gmailIdleState.keepaliveTimer) {
+    clearTimeout(gmailIdleState.keepaliveTimer);
+    gmailIdleState.keepaliveTimer = null;
+  }
+  if (gmailIdleState.socket) {
+    try { gmailIdleState.socket.write('DONE\r\n'); } catch (_) {}
+    try { gmailIdleState.socket.destroy(); } catch (_) {}
+    gmailIdleState.socket = null;
+  }
+}
+
+export async function restartGmailIdleWatcher(msgSvc = gmailIdleState.messageService) {
+  const cb = gmailIdleState.onNewMail;
+  stopGmailIdleWatcher();
+  if (msgSvc && cb) {
+    return await startGmailIdleWatcher(msgSvc, cb);
+  }
+  return false;
+}
+
+/**
+ * Menjaga 1 koneksi TLS IMAP IDLE ke imap.gmail.com:993.
+ * Hanya memicu callback saat server Gmail mengirim event email baru (* N EXISTS),
+ * tanpa polling berulang saat inbox sepi.
+ */
+export async function startGmailIdleWatcher(messageService, onNewMail) {
+  if (!messageService || typeof onNewMail !== 'function') return false;
+  gmailIdleState.messageService = messageService;
+  gmailIdleState.onNewMail = onNewMail;
+
+  if (gmailIdleState.reconnectTimer) {
+    clearTimeout(gmailIdleState.reconnectTimer);
+    gmailIdleState.reconnectTimer = null;
+  }
+  if (gmailIdleState.keepaliveTimer) {
+    clearTimeout(gmailIdleState.keepaliveTimer);
+    gmailIdleState.keepaliveTimer = null;
+  }
+  if (gmailIdleState.socket) {
+    try { gmailIdleState.socket.destroy(); } catch (_) {}
+    gmailIdleState.socket = null;
+  }
+
+  const [userRaw, appPassRaw] = await Promise.all([
+    messageService.getSetting('gmail_user', ''),
+    messageService.getSetting('gmail_app_password', '')
+  ]);
+  const user = String(userRaw || '').trim();
+  const appPass = String(appPassRaw || '').replace(/\s+/g, '');
+
+  if (!user || !appPass) {
+    gmailIdleState.active = false;
+    return false;
+  }
+
+  gmailIdleState.stopping = false;
+  gmailIdleState.active = false;
+
+  const scheduleReconnect = (delayMs = gmailIdleState.backoffMs) => {
+    if (gmailIdleState.stopping || gmailIdleState.reconnectTimer) return;
+    gmailIdleState.active = false;
+    gmailIdleState.reconnectTimer = setTimeout(() => {
+      gmailIdleState.reconnectTimer = null;
+      startGmailIdleWatcher(gmailIdleState.messageService, gmailIdleState.onNewMail).catch(() => {});
+    }, delayMs);
+    gmailIdleState.backoffMs = Math.min(60000, Math.round(gmailIdleState.backoffMs * 1.5));
+  };
+
+  try {
+    const socket = tls.connect({
+      host: 'imap.gmail.com',
+      port: 993,
+      servername: 'imap.gmail.com'
+    });
+    gmailIdleState.socket = socket;
+
+    let buf = '';
+    let state = 'GREETING';
+    let tagSeq = 0;
+    let currentTag = '';
+    let pendingTrigger = false;
+    let pendingNoop = false;
+
+    const esc = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    const nextTag = () => `I${++tagSeq}`;
+    const sendCmd = (cmd, nextState) => {
+      currentTag = nextTag();
+      state = nextState;
+      buf = '';
+      socket.write(`${currentTag} ${cmd}\r\n`);
+    };
+
+    const armKeepalive = () => {
+      if (gmailIdleState.keepaliveTimer) clearTimeout(gmailIdleState.keepaliveTimer);
+      gmailIdleState.keepaliveTimer = setTimeout(() => {
+        if (state === 'IDLE_ACTIVE' && socket && !socket.destroyed) {
+          pendingNoop = true;
+          state = 'IDLE_DONE';
+          buf = '';
+          try { socket.write('DONE\r\n'); } catch (_) {}
+        }
+      }, 15 * 60 * 1000);
+    };
+
+    const enterIdle = () => {
+      pendingTrigger = false;
+      pendingNoop = false;
+      sendCmd('IDLE', 'IDLE_WAIT');
+    };
+
+    socket.setTimeout(30 * 60 * 1000, () => {
+      if (!gmailIdleState.stopping) {
+        try { socket.destroy(); } catch (_) {}
+      }
+    });
+
+    socket.on('error', (err) => {
+      console.warn('[GMAIL IDLE] Error socket:', err.message);
+      scheduleReconnect();
+    });
+
+    socket.on('close', () => {
+      if (gmailIdleState.keepaliveTimer) {
+        clearTimeout(gmailIdleState.keepaliveTimer);
+        gmailIdleState.keepaliveTimer = null;
+      }
+      gmailIdleState.active = false;
+      if (gmailIdleState.socket === socket) {
+        gmailIdleState.socket = null;
+      }
+      if (!gmailIdleState.stopping) {
+        scheduleReconnect();
+      }
+    });
+
+    socket.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+
+      if (state === 'GREETING') {
+        if (!buf.includes('\r\n')) return;
+        if (!buf.startsWith('* OK')) {
+          socket.destroy();
+          return;
+        }
+        sendCmd(`LOGIN ${esc(user)} ${esc(appPass)}`, 'LOGIN');
+        return;
+      }
+
+      if (state === 'IDLE_WAIT') {
+        if (/^\+\s+/im.test(buf)) {
+          state = 'IDLE_ACTIVE';
+          buf = '';
+          gmailIdleState.active = true;
+          gmailIdleState.backoffMs = 15000;
+          armKeepalive();
+          return;
+        }
+      }
+
+      if (state === 'IDLE_ACTIVE') {
+        const existsMatch = buf.match(/\*\s+(\d+)\s+EXISTS/i);
+        const recentMatch = buf.match(/\*\s+(\d+)\s+RECENT/i);
+        if (existsMatch || (recentMatch && Number(recentMatch[1]) > 0)) {
+          const newCount = existsMatch ? Number(existsMatch[1]) : null;
+          const prevCount = gmailIdleState.lastExistsCount;
+          if (newCount !== null) gmailIdleState.lastExistsCount = newCount;
+
+          if (newCount === null || prevCount === null || newCount > prevCount || (recentMatch && Number(recentMatch[1]) > 0)) {
+            if (gmailIdleState.keepaliveTimer) clearTimeout(gmailIdleState.keepaliveTimer);
+            pendingTrigger = true;
+            state = 'IDLE_DONE';
+            buf = '';
+            try { socket.write('DONE\r\n'); } catch (_) {}
+          } else {
+            buf = '';
+          }
+        } else if (buf.length > 4096) {
+          buf = '';
+        }
+        return;
+      }
+
+      const okRegex = new RegExp(`(?:^|\\r\\n)${currentTag} (OK|NO|BAD)([^\\r\\n]*)\\r\\n`);
+      const match = buf.match(okRegex);
+      if (!match) return;
+
+      const status = match[1];
+      const msg = match[2] ? match[2].trim() : '';
+      if (status !== 'OK') {
+        console.warn(`[GMAIL IDLE] IMAP ${state} gagal: ${msg || status}`);
+        socket.destroy();
+        return;
+      }
+
+      if (state === 'LOGIN') {
+        sendCmd('EXAMINE INBOX', 'EXAMINE');
+      } else if (state === 'EXAMINE') {
+        const ex = buf.match(/\*\s+(\d+)\s+EXISTS/i);
+        if (ex) gmailIdleState.lastExistsCount = Number(ex[1]);
+        console.log(`[GMAIL IDLE] Tersambung ke ${user} (INBOX EXISTS: ${gmailIdleState.lastExistsCount ?? '?'})`);
+        enterIdle();
+        Promise.resolve(onNewMail('idle_connected')).catch(e => console.error('[GMAIL IDLE] Callback error:', e.message));
+      } else if (state === 'IDLE_DONE') {
+        gmailIdleState.active = false;
+        const shouldTrigger = pendingTrigger;
+        const shouldNoop = pendingNoop;
+        if (shouldTrigger) {
+          enterIdle();
+          Promise.resolve(onNewMail('imap_idle')).catch(e => console.error('[GMAIL IDLE] Callback error:', e.message));
+        } else if (shouldNoop) {
+          sendCmd('NOOP', 'NOOP');
+        } else {
+          enterIdle();
+        }
+      } else if (state === 'NOOP') {
+        enterIdle();
+      }
+    });
+
+    return true;
+  } catch (err) {
+    console.warn('[GMAIL IDLE] Gagal memulai watcher:', err.message);
+    scheduleReconnect();
+    return false;
+  }
 }
 
 export async function getIntegrationStatus(messageService) {
@@ -1628,5 +1879,9 @@ export default {
   filterGmailEmails,
   fetchRecentGmail,
   diagnoseGmailFilter,
-  getIntegrationStatus
+  getIntegrationStatus,
+  startGmailIdleWatcher,
+  stopGmailIdleWatcher,
+  restartGmailIdleWatcher,
+  isGmailIdleActive
 };

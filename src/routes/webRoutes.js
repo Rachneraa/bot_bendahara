@@ -2048,6 +2048,7 @@ router.post('/api/ai/integrations', requireAuth, async (req, res) => {
         messageService.setSetting('gmail_user', ''),
         messageService.setSetting('gmail_app_password', '')
       ]);
+      integrationService.stopGmailIdleWatcher();
     } else if (action === 'disconnect_gdrive') {
       await gdriveService.disconnectGdrive(messageService);
     } else {
@@ -2105,6 +2106,9 @@ router.post('/api/ai/integrations', requireAuth, async (req, res) => {
       }
       if (gmailExcludeKeywords !== undefined) {
         await messageService.setSetting('gmail_exclude_keywords', integrationService.serializeKeywordList(gmailExcludeKeywords));
+      }
+      if (gmailUser !== undefined || (gmailAppPassword && String(gmailAppPassword).trim())) {
+        integrationService.restartGmailIdleWatcher(messageService).catch(() => {});
       }
 
       if (

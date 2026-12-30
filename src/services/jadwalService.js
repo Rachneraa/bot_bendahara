@@ -491,11 +491,11 @@ export async function findScheduleByQuery(queryStr) {
 /**
  * Menandai kelas BATAL / KOSONG untuk 1x pertemuan terdekat
  */
-export async function setClassCancelled(id, reason = '') {
+export async function setClassCancelled(id, reason = '', overrideDate = null) {
   const schedule = await getScheduleById(id);
   if (!schedule) throw new Error('Jadwal perkuliahan tidak ditemukan');
 
-  const targetDate = calculateNextMeetingDate(schedule.day_of_week, schedule.end_time);
+  const targetDate = overrideDate || calculateNextMeetingDate(schedule.day_of_week, schedule.end_time);
   const cleanReason = reason ? reason.trim() : 'Dosen berhalangan hadir / kelas kosong';
 
   await query(`
@@ -510,11 +510,11 @@ export async function setClassCancelled(id, reason = '') {
 /**
  * Mengalihkan kelas menjadi KULIAH ONLINE (DARING) untuk 1x pertemuan terdekat
  */
-export async function setClassOnline(id, linkInfo = '') {
+export async function setClassOnline(id, linkInfo = '', overrideDate = null) {
   const schedule = await getScheduleById(id);
   if (!schedule) throw new Error('Jadwal perkuliahan tidak ditemukan');
 
-  const targetDate = calculateNextMeetingDate(schedule.day_of_week, schedule.end_time);
+  const targetDate = overrideDate || calculateNextMeetingDate(schedule.day_of_week, schedule.end_time);
   const cleanLink = linkInfo ? linkInfo.trim() : 'Via Zoom / Google Meet (link menyusul)';
 
   await query(`
@@ -529,7 +529,7 @@ export async function setClassOnline(id, linkInfo = '') {
 /**
  * Memindahkan jadwal perkuliahan (Kuliah Pengganti) untuk 1x pertemuan
  */
-export async function setClassRescheduled(id, { newDay, startTime, endTime, newLocation = '' }) {
+export async function setClassRescheduled(id, { newDay, startTime, endTime, newLocation = '', overrideDate = null }) {
   const schedule = await getScheduleById(id);
   if (!schedule) throw new Error('Jadwal perkuliahan tidak ditemukan');
 
@@ -537,7 +537,7 @@ export async function setClassRescheduled(id, { newDay, startTime, endTime, newL
   const cleanStart = startTime.length === 5 ? `${startTime}:00` : startTime;
   const cleanEnd = endTime.length === 5 ? `${endTime}:00` : endTime;
   const cleanLoc = newLocation ? newLocation.trim() : (schedule.note || 'Sesuai info');
-  const targetDate = calculateNextMeetingDate(cleanDay, cleanEnd);
+  const targetDate = overrideDate || calculateNextMeetingDate(cleanDay, cleanEnd);
   const noteText = `Pindah ke ${cleanDay.toUpperCase()} (${startTime} - ${endTime} WIB) di ${cleanLoc}`;
 
   await query(`

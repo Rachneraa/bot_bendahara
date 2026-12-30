@@ -104,6 +104,39 @@ function normalizeTimeStr(val = '', fallback = '') {
   return `${hh}:${mm}:00`;
 }
 
+function timeToMinutes(timeStr = '') {
+  const [h, m] = String(timeStr || '').split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  return h * 60 + m;
+}
+
+function addMinutesToTimeStr(timeStr = '08:00:00', deltaMinutes = 90) {
+  const startMins = timeToMinutes(timeStr);
+  if (startMins === null) return timeStr;
+  const total = Math.min(23 * 60 + 59, Math.max(0, startMins + deltaMinutes));
+  const hh = String(Math.floor(total / 60)).padStart(2, '0');
+  const mm = String(total % 60).padStart(2, '0');
+  return `${hh}:${mm}:00`;
+}
+
+function resolveRescheduleTimes(schedule, parsed = {}) {
+  const cleanStart = normalizeTimeStr(parsed.start_time, schedule.start_time);
+  const rawEnd = normalizeTimeStr(parsed.end_time, '');
+  const origStartMin = timeToMinutes(schedule.start_time);
+  const origEndMin = timeToMinutes(schedule.end_time);
+  const origDuration = (origStartMin !== null && origEndMin !== null && origEndMin > origStartMin)
+    ? (origEndMin - origStartMin)
+    : 90;
+
+  let cleanEnd = rawEnd;
+  const parsedStartMin = timeToMinutes(cleanStart);
+  const parsedEndMin = rawEnd ? timeToMinutes(rawEnd) : null;
+  if (!cleanEnd || parsedEndMin === null || parsedStartMin === null || parsedEndMin <= parsedStartMin) {
+    cleanEnd = addMinutesToTimeStr(cleanStart, origDuration);
+  }
+  return { cleanStart, cleanEnd };
+}
+
 export function buildScheduleChangeGroupMessage({ action, schedules, parsed, meta }) {
   const names = schedules.map(s => `*${s.course_name}* (${s.day_of_week.toUpperCase()} ${formatTime(s.start_time)}-${formatTime(s.end_time)})`).join('\n• ');
   const dosen = meta?.lecturer || schedules[0]?.lecturer || 'Dosen Pengampu';
@@ -223,12 +256,18 @@ Tugasmu: analisis apakah email benar-benar menyatakan kelas dibatalkan/ditiadaka
 Jika email hanya pengumuman umum (misal materi, salam, tugas biasa, workshop, presensi, atau tidak mengubah pelaksanaan kelas), WAJIB kembalikan action "none".
 
 Aturan penting:
-1. Cocokkan mata kuliah & dosen pada email terhadap daftar "schedules" berikut. Jika dosen menyebut "baik teori maupun praktikum" atau membatalkan seluruh pertemuan mata kuliah tersebut di minggu itu, masukkan SEMUA id jadwal yang terkait (misalnya teori DAN praktikum).
+1. Cocokkan mata kuliah & dosen pada email terhadap daftar "schedules" secara KETAT:
+   - Jika email menyebut kata "praktikum", HANYA pilih jadwal praktikum yang sesuai (jangan masukkan jadwal teori).
+   - Jika email menyebut kata "teori" saja, HANYA pilih jadwal teori.
+   - Jika email menyebut hari spesifik seperti "hari ini", "besok", atau nama hari (Senin/Selasa/Rabu/dst), HANYA pilih jadwal yang jatuh pada hari target tersebut (kecuali email secara eksplisit menyebut "baik teori maupun praktikum" atau "minggu ini" tanpa membatasi ke 1 pertemuan).
 2. Hitung "target_date" (YYYY-MM-DD) berdasarkan "email_sent_date" (${emailSentYmd}, hari ${emailSentDay}):
    - Contoh: jika email dikirim Senin 21 Des dan menyebut "minggu ini ditiadakan", target_date adalah tanggal hari kuliah tersebut pada minggu itu (misal Selasa 22 Des = 2026-12-22).
    - Contoh: jika email dikirim Selasa 22 Des dan menyebut "besok dilaksanakan online", target_date adalah 2026-12-23.
    - Jika email menyebut "hari ini", target_date = email_sent_date.
-3. Jawab HANYA dengan satu objek JSON valid tanpa teks tambahan:
+3. Jika action = "pindah" (termasuk pergeseran jam mulai seperti "dimulai pukul 12.00 WIB" pada hari yang sama):
+   - Selalu isi "new_day" dengan nama hari target (misal "rabu").
+   - Jika dosen hanya menyebut jam mulai baru tanpa jam selesai, hitung "end_time" = jam mulai baru + durasi asli matkul tersebut di "schedules" (jangan isi end_time sama dengan start_time!).
+4. Jawab HANYA dengan satu objek JSON valid tanpa teks tambahan:
 {
   "action": "none" | "batal" | "online" | "pindah",
   "schedule_ids": [number],
@@ -276,6 +315,19 @@ Aturan penting:
     ? String(parsed.target_date)
     : '';
   const confidence = Number(parsed.confidence ?? 0);
+
+  if (action === 'pindah' && matchedSchedules.length > 0) {
+    const first = matchedSchedules[0];
+    if (!parsed.new_day) {
+      parsed.new_day = getDayNameFromYmd(targetDate) || first.day_of_week;
+    }
+    const { cleanStart, cleanEnd } = resolveRescheduleTimes(first, parsed);
+    parsed.start_time = formatTime(cleanStart);
+    parsed.end_time = formatTime(cleanEnd);
+    if (!parsed.new_location) {
+      parsed.new_location = first.note || 'Sesuai info';
+    }
+  }
 
   let willApply = false;
   let applyReason = '';
@@ -341,8 +393,7 @@ export async function simulateEmailScheduleChange(msgSvc = messageService, input
         s.override_date = parsed.target_date;
       } else if (parsed.action === 'pindah') {
         const cleanDay = String(parsed.new_day || getDayNameFromYmd(parsed.target_date) || s.day_of_week).toLowerCase().trim();
-        const cleanStart = normalizeTimeStr(parsed.start_time, s.start_time);
-        const cleanEnd = normalizeTimeStr(parsed.end_time, s.end_time);
+        const { cleanStart, cleanEnd } = resolveRescheduleTimes(s, parsed);
         const cleanLoc = String(parsed.new_location || s.note || 'Sesuai info').trim();
         s.status_override = 'pindah';
         s.override_day = cleanDay;
@@ -424,20 +475,22 @@ export async function applyEmailScheduleChange(analysis) {
 
   for (const s of matchedSchedules) {
     if (parsed.action === 'batal') {
-      const res = await jadwalService.setClassCancelled(s.id, parsed.reason || 'Dosen berhalangan hadir');
+      const res = await jadwalService.setClassCancelled(s.id, parsed.reason || 'Dosen berhalangan hadir', parsed.target_date || null);
       updated.push(res);
     } else if (parsed.action === 'online') {
-      const res = await jadwalService.setClassOnline(s.id, parsed.online_info || 'Dilaksanakan online sesuai email dosen');
+      const res = await jadwalService.setClassOnline(s.id, parsed.online_info || 'Dilaksanakan online sesuai email dosen', parsed.target_date || null);
       updated.push(res);
     } else if (parsed.action === 'pindah') {
       const cleanDay = String(parsed.new_day || getDayNameFromYmd(parsed.target_date) || s.day_of_week).toLowerCase().trim();
-      const startTime = formatTime(normalizeTimeStr(parsed.start_time, s.start_time));
-      const endTime = formatTime(normalizeTimeStr(parsed.end_time, s.end_time));
+      const { cleanStart, cleanEnd } = resolveRescheduleTimes(s, parsed);
+      const startTime = formatTime(cleanStart);
+      const endTime = formatTime(cleanEnd);
       const res = await jadwalService.setClassRescheduled(s.id, {
         newDay: cleanDay,
         startTime,
         endTime,
-        newLocation: parsed.new_location || s.note || 'Sesuai info'
+        newLocation: parsed.new_location || s.note || 'Sesuai info',
+        overrideDate: parsed.target_date || null
       });
       updated.push(res);
     }

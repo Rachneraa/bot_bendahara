@@ -3,13 +3,156 @@ import jadwalService from './jadwalService.js';
 import messageService from './messageService.js';
 import * as integrationService from './integrationService.js';
 import * as gdriveService from './gdriveService.js';
+import emailScheduleService, { toJakartaYmd, addDaysYmd } from './emailScheduleService.js';
 import recipientService from './recipientService.js';
 import { sendGroupNotification, sendPrivateMessage, sendGroupDocument, botState } from '../bot/baileys.js';
 import { recordSentLmsDoc } from '../bot/commandHandler.js';
 import { formatTime, formatDateIndo } from '../utils/formatter.js';
 
+const GMAIL_BASELINE_FLOOR_YMD = '2026-12-30';
+let isCheckingGmail = false;
+let gmailRecheckQueued = false;
+
+export async function processNewGmailEmails(triggerSource = 'cron') {
+  if (botState.status !== 'connected' || !botState.socket) {
+    return;
+  }
+  if (isCheckingGmail) {
+    gmailRecheckQueued = true;
+    return;
+  }
+
+  isCheckingGmail = true;
+  try {
+    const gmailTargets = await recipientService.getGmailRecipients();
+    if (gmailTargets.length === 0) {
+      return;
+    }
+
+    const dedupDate = '2000-01-01';
+    const gmailRes = await integrationService.fetchRecentGmail(messageService, { limit: 10, unseenOnly: false });
+    if (!gmailRes.connected || !gmailRes.emails.length) {
+      return;
+    }
+
+    const todayYmd = toJakartaYmd(new Date());
+    const yesterdayYmd = addDaysYmd(todayYmd, -1);
+    const minAllowedYmd = yesterdayYmd > GMAIL_BASELINE_FLOOR_YMD ? yesterdayYmd : GMAIL_BASELINE_FLOOR_YMD;
+
+    const newEmails = [];
+    for (const em of gmailRes.emails) {
+      const emailYmd = em.date ? toJakartaYmd(em.date) : '';
+      if (emailYmd && emailYmd < minAllowedYmd) {
+        continue; // Baseline guard: abaikan email lama sebelum 2026-12-30 / kemarin
+      }
+      const key = `gmail_${String(em.uid).slice(0, 42)}`;
+      const sent = await jadwalService.isReminderSent(0, key, dedupDate);
+      if (!sent) {
+        newEmails.push({ em, key });
+      }
+    }
+
+    if (newEmails.length === 0) {
+      return;
+    }
+
+    const targetGroupJid = await messageService.getSetting('target_group_jid', '');
+    const groupBotActive = targetGroupJid ? await recipientService.isGroupBotEnabled(targetGroupJid) : false;
+
+    for (const { em, key } of newEmails.reverse()) {
+      let adminScheduleNote = '';
+      try {
+        const analysis = await emailScheduleService.analyzeEmailScheduleChange(messageService, {
+          from: em.from,
+          subject: em.subject,
+          date: em.date,
+          body: em.body
+        });
+
+        if (analysis?.willApply) {
+          const applied = await emailScheduleService.applyEmailScheduleChange(analysis);
+          if (applied.applied) {
+            console.log(`[SCHEDULER] (${triggerSource}) Auto-update jadwal dari email ${key}:`, analysis.applyReason);
+            adminScheduleNote = `\n\n${emailScheduleService.buildScheduleChangeAdminNote({
+              action: analysis.parsed.action,
+              schedules: analysis.matchedSchedules,
+              parsed: analysis.parsed
+            })}`;
+
+            if (targetGroupJid && groupBotActive) {
+              try {
+                const groupMsg = emailScheduleService.buildScheduleChangeGroupMessage({
+                  action: analysis.parsed.action,
+                  schedules: analysis.matchedSchedules,
+                  parsed: analysis.parsed,
+                  meta: analysis.meta
+                });
+                await sendGroupNotification(targetGroupJid, groupMsg, false);
+                console.log(`[SCHEDULER] Mengirim pengumuman perubahan jadwal dari email ${key} ke grup: ${targetGroupJid}`);
+              } catch (grpErr) {
+                console.error(`[SCHEDULER] Gagal kirim pengumuman perubahan jadwal ke grup:`, grpErr.message);
+              }
+            }
+          }
+        }
+      } catch (aiErr) {
+        console.warn(`[SCHEDULER] Gagal analisis perubahan jadwal email ${key}:`, aiErr.message);
+      }
+
+      const bodyText = em.body ? `\n\n📝 *Isi Email:*\n${em.body}` : '';
+      const msg =
+        `📧 *NOTIFIKASI EMAIL GMAIL*\n\n` +
+        `📌 *${em.subject || '(Tanpa Subjek)'}*\n` +
+        `👤 *Dari:* ${em.from || '-'}\n` +
+        `🕒 *Waktu:* ${em.date || '-'}` +
+        `${bodyText}${adminScheduleNote}`;
+
+      let sentCount = 0;
+      for (const recipient of gmailTargets) {
+        try {
+          await sendPrivateMessage(recipient, msg);
+          sentCount++;
+          console.log(`[SCHEDULER] (${triggerSource}) Mengirim notif Gmail (${key}) ke: ${recipient}`);
+        } catch (sendErr) {
+          console.error(`[SCHEDULER] Gagal kirim notif Gmail (${key}) ke ${recipient}:`, sendErr.message);
+        }
+      }
+      if (sentCount > 0) {
+        await jadwalService.markReminderSent(0, key, dedupDate);
+      }
+    }
+  } catch (gmailErr) {
+    console.error('[SCHEDULER] Gagal cek Gmail:', gmailErr.message);
+  } finally {
+    isCheckingGmail = false;
+    if (gmailRecheckQueued) {
+      gmailRecheckQueued = false;
+      setTimeout(() => {
+        processNewGmailEmails('queued_recheck').catch(() => {});
+      }, 1000);
+    }
+  }
+}
+
 export function startScheduler() {
   console.log('[SCHEDULER] Layanan pengingat kelas otomatis (cron) diaktifkan (interval: 1 menit).');
+
+  // Aktifkan IMAP IDLE real-time untuk mendeteksi email masuk dalam hitungan detik
+  integrationService.startGmailIdleWatcher(messageService, (src) => processNewGmailEmails(src)).catch(err => {
+    console.warn('[SCHEDULER] Gagal inisialisasi Gmail IDLE:', err.message);
+  });
+
+  // Cek awal saat startup jika bot WA baru selesai tersambung (jika event idle_connected terjadi sebelum WA open)
+  let startupGmailChecked = false;
+  const startupTimer = setInterval(() => {
+    if (botState.status === 'connected' && botState.socket) {
+      clearInterval(startupTimer);
+      if (!startupGmailChecked) {
+        startupGmailChecked = true;
+        processNewGmailEmails('startup').catch(() => {});
+      }
+    }
+  }, 5000);
 
   // Berjalan setiap menit
   cron.schedule('* * * * *', async () => {
@@ -326,50 +469,9 @@ export function startScheduler() {
         }
       }
 
-      // 2. Cek Gmail (UNSEEN & cocok filter keyword) -> kirim privat ke penerima yang dicentang GMAIL di Kelola Pesan
-      const gmailTargets = await recipientService.getGmailRecipients();
-      if (gmailTargets.length > 0) {
-        try {
-          const gmailRes = await integrationService.fetchRecentGmail(messageService, { limit: 8, unseenOnly: true });
-          if (gmailRes.connected && gmailRes.emails.length > 0) {
-            const newEmails = [];
-            for (const em of gmailRes.emails) {
-              const key = `gmail_${String(em.uid).slice(0, 42)}`;
-              const sent = await jadwalService.isReminderSent(0, key, dedupDate);
-              if (!sent) {
-                newEmails.push({ em, key });
-              }
-            }
-
-            if (newEmails.length > 0) {
-              for (const { em, key } of newEmails) {
-                const bodyText = em.body ? `\n\n📝 *Isi Email:*\n${em.body}` : '';
-                const msg =
-                  `📧 *NOTIFIKASI EMAIL GMAIL*\n\n` +
-                  `📌 *${em.subject || '(Tanpa Subjek)'}*\n` +
-                  `👤 *Dari:* ${em.from || '-'}\n` +
-                  `🕒 *Waktu:* ${em.date || '-'}` +
-                  `${bodyText}`;
-
-                let sentCount = 0;
-                for (const recipient of gmailTargets) {
-                  try {
-                    await sendPrivateMessage(recipient, msg);
-                    sentCount++;
-                    console.log(`[SCHEDULER] Mengirim notif Gmail (${key}) ke: ${recipient}`);
-                  } catch (sendErr) {
-                    console.error(`[SCHEDULER] Gagal kirim notif Gmail (${key}) ke ${recipient}:`, sendErr.message);
-                  }
-                }
-                if (sentCount > 0) {
-                  await jadwalService.markReminderSent(0, key, dedupDate);
-                }
-              }
-            }
-          }
-        } catch (gmailErr) {
-          console.error('[SCHEDULER] Gagal cek Gmail:', gmailErr.message);
-        }
+      // 2. Fallback cek Gmail hanya jika koneksi IMAP IDLE sedang terputus
+      if (!integrationService.isGmailIdleActive()) {
+        await processNewGmailEmails('cron_fallback');
       }
     } catch (err) {
       console.error('[SCHEDULER] Error pada cron integrasi LMS/Gmail:', err.message);
