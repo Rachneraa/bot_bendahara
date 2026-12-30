@@ -504,5 +504,7 @@ export default {
   validateEmailScheduleEligibility,
   analyzeEmailScheduleChange,
   simulateEmailScheduleChange,
-  applyEmailScheduleChange
+  applyEmailScheduleChange,
+  buildScheduleChangeGroupMessage,
+  buildScheduleChangeAdminNote
 };
