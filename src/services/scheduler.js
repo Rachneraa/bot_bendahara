@@ -60,6 +60,16 @@ export async function processNewGmailEmails(triggerSource = 'cron') {
     const groupBotActive = targetGroupJid ? await recipientService.isGroupBotEnabled(targetGroupJid) : false;
 
     for (const { em, key } of newEmails.reverse()) {
+      const classCheck = emailScheduleService.detectOtherClassEmail({
+        subject: em.subject,
+        body: em.body
+      });
+      if (classCheck.isOtherClass) {
+        console.log(`[SCHEDULER] Skip email ${key} (${em.subject || '-'}): ${classCheck.reason}`);
+        await jadwalService.markReminderSent(0, key, dedupDate);
+        continue;
+      }
+
       let adminScheduleNote = '';
       try {
         const analysis = await emailScheduleService.analyzeEmailScheduleChange(messageService, {

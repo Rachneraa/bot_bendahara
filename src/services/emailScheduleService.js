@@ -46,14 +46,53 @@ export function extractUnikomMeta(body = '') {
 }
 
 /**
+ * Deteksi apakah subjek/isi email (di luar footer metadata UNIKOM) secara spesifik ditujukan
+ * hanya untuk kelas lain (mis. "Praktikum IF-1 Hari Ini"), bukan IF-4.
+ * Pengecualian: tetap lolos jika IF-4 ikut disebut ATAU terdapat kata penggabungan kelas
+ * seperti "digabung", "gabung", "bersama", "bareng", "join", "disatukan".
+ */
+export function detectOtherClassEmail({ subject = '', body = '' } = {}) {
+  const cleanBody = stripUnikomMetaFromBody(body);
+  const text = `${String(subject || '')}\n${cleanBody}`;
+  const matches = [...text.matchAll(/\bIF[\s-]*(\d{1,2})\b/gi)];
+
+  if (matches.length === 0) {
+    return { isOtherClass: false, isMergedClass: false, mentionedClasses: [], reason: '' };
+  }
+
+  const nums = [...new Set(matches.map(m => parseInt(m[1], 10)).filter(n => !Number.isNaN(n)))];
+  if (nums.includes(4)) {
+    return { isOtherClass: false, isMergedClass: false, mentionedClasses: nums, reason: '' };
+  }
+
+  const hasMergePhrase = /\b(?:gabung|digabung|menggabungkan|gabungan|bersama|bareng|join|disatukan|satukan)\b/i.test(text);
+  if (hasMergePhrase) {
+    return { isOtherClass: false, isMergedClass: true, mentionedClasses: nums, reason: '' };
+  }
+
+  const labels = nums.map(n => `IF-${n}`).join(', ');
+  return {
+    isOtherClass: true,
+    isMergedClass: false,
+    mentionedClasses: nums,
+    reason: `Email ditujukan untuk kelas ${labels}, bukan IF-4.`
+  };
+}
+
+/**
  * Validasi pengirim & kelas untuk mencegah mahasiswa/spam mengubah jadwal.
  */
-export function validateEmailScheduleEligibility({ from = '', body = '' }) {
+export function validateEmailScheduleEligibility({ from = '', subject = '', body = '' }) {
   const fromLow = String(from || '').toLowerCase();
   const meta = extractUnikomMeta(body);
 
   if (fromLow.includes('@mahasiswa.unikom.ac.id')) {
     return { eligible: false, meta, reason: 'Pengirim berasal dari domain mahasiswa (@mahasiswa.unikom.ac.id).' };
+  }
+
+  const classCheck = detectOtherClassEmail({ subject, body });
+  if (classCheck.isOtherClass) {
+    return { eligible: false, meta, reason: classCheck.reason };
   }
 
   const hasOfficialDomain =
@@ -230,7 +269,7 @@ export async function analyzeEmailScheduleChange(msgSvc = messageService, {
   body = '',
   referenceDateStr = ''
 } = {}) {
-  const eligibility = validateEmailScheduleEligibility({ from, body });
+  const eligibility = validateEmailScheduleEligibility({ from, subject, body });
   const todayStr = referenceDateStr && /^\d{4}-\d{2}-\d{2}$/.test(referenceDateStr)
     ? referenceDateStr
     : toJakartaYmd(new Date());
@@ -288,18 +327,21 @@ Tugasmu: analisis apakah email benar-benar menyatakan kelas dibatalkan/ditiadaka
 Jika email hanya pengumuman umum (misal materi, salam, tugas biasa, workshop, presensi, atau tidak mengubah pelaksanaan kelas), WAJIB kembalikan action "none".
 
 Aturan penting:
-1. Cocokkan mata kuliah & dosen pada email terhadap daftar "schedules" secara KETAT:
+1. Pastikan target kelasnya benar-benar kelas IF-4:
+   - ABAIKAN footer otomatis "Kelas : IF-4/S1/I" jika subjek atau isi email secara jelas hanya ditujukan untuk kelas lain (misal "Praktikum IF-1 Hari Ini" atau "untuk kelas IF-2") tanpa menyebut IF-4 dan tanpa menyebut penggabungan kelas dengan IF-4. Dalam kasus kelas lain tersebut, WAJIB kembalikan action "none"!
+   - Jika email menyebut penggabungan kelas (misal "digabung dengan kelas IF-1" atau "bersama IF-1"), tetap proses sebagai jadwal IF-4.
+2. Cocokkan mata kuliah & dosen pada email terhadap daftar "schedules" secara KETAT:
    - Jika email menyebut kata "praktikum", HANYA pilih jadwal praktikum yang sesuai (jangan masukkan jadwal teori).
    - Jika email menyebut kata "teori" saja, HANYA pilih jadwal teori.
    - Jika email menyebut hari spesifik seperti "hari ini", "besok", atau nama hari (Senin/Selasa/Rabu/dst), HANYA pilih jadwal yang jatuh pada hari target tersebut (kecuali email secara eksplisit menyebut "baik teori maupun praktikum" atau "minggu ini" tanpa membatasi ke 1 pertemuan).
-2. Hitung "target_date" (YYYY-MM-DD) berdasarkan "email_sent_date" (${emailSentYmd}, hari ${emailSentDay}):
+3. Hitung "target_date" (YYYY-MM-DD) berdasarkan "email_sent_date" (${emailSentYmd}, hari ${emailSentDay}):
    - Contoh: jika email dikirim Senin 21 Des dan menyebut "minggu ini ditiadakan", target_date adalah tanggal hari kuliah tersebut pada minggu itu (misal Selasa 22 Des = 2026-12-22).
    - Contoh: jika email dikirim Selasa 22 Des dan menyebut "besok dilaksanakan online", target_date adalah 2026-12-23.
    - Jika email menyebut "hari ini", target_date = email_sent_date.
-3. Jika action = "pindah" (termasuk pergeseran jam mulai seperti "dimulai pukul 12.00 WIB" pada hari yang sama):
+4. Jika action = "pindah" (termasuk pergeseran jam mulai seperti "dimulai pukul 12.00 WIB" pada hari yang sama):
    - Selalu isi "new_day" dengan nama hari target (misal "rabu").
    - Jika dosen hanya menyebut jam mulai baru tanpa jam selesai, hitung "end_time" = jam mulai baru + durasi asli matkul tersebut di "schedules" (jangan isi end_time sama dengan start_time!).
-4. Jawab HANYA dengan satu objek JSON valid tanpa teks tambahan:
+5. Jawab HANYA dengan satu objek JSON valid tanpa teks tambahan:
 {
   "action": "none" | "batal" | "online" | "pindah",
   "schedule_ids": [number],
@@ -540,5 +582,6 @@ export default {
   buildScheduleChangeGroupMessage,
   buildScheduleChangeAdminNote,
   stripUnikomMetaFromBody,
-  formatGmailWhatsappMessage
+  formatGmailWhatsappMessage,
+  detectOtherClassEmail
 };
