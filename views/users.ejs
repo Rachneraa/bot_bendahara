@@ -1,0 +1,219 @@
+<%- include('layout/header', { pageTitle: 'Kelola Akun', pageDesc: 'Atur akun login multi-role (Admin, Sekretaris, dan Bendahara) untuk web dashboard' }) %>
+
+<% if (typeof successMsg !== 'undefined' && successMsg) { %>
+  <div class="alert alert-success" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-check-circle"/></svg>
+    <span><%= successMsg %></span>
+  </div>
+<% } %>
+
+<% if (typeof errorMsg !== 'undefined' && errorMsg) { %>
+  <div class="alert alert-danger" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-alert"/></svg>
+    <span><%= errorMsg %></span>
+  </div>
+<% } %>
+
+<!-- Ringkasan Hak Akses Role -->
+<div class="schedule-overview-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
+  <div class="glass-card" style="padding: 16px 18px; border-left: 3px solid #9D71E8;">
+    <div style="font-weight: 700; color: #e9d5ff; font-size: 0.9rem; margin-bottom: 4px;">ADMIN</div>
+    <div style="font-size: 0.8rem; color: var(--text-muted); line-height: 1.45;">
+      Akses penuh ke seluruh halaman, Integrasi, Kelola Pesan, Pairing WA, dan Kelola Akun.
+    </div>
+  </div>
+  <div class="glass-card" style="padding: 16px 18px; border-left: 3px solid #38bdf8;">
+    <div style="font-weight: 700; color: #7dd3fc; font-size: 0.9rem; margin-bottom: 4px;">SEKRETARIS</div>
+    <div style="font-size: 0.8rem; color: var(--text-muted); line-height: 1.45;">
+      Dashboard, Jadwal (CRUD), Mahasiswa (CRUD), Siaran (grup utama), Kelompok, dan AI chat.
+    </div>
+  </div>
+  <div class="glass-card" style="padding: 16px 18px; border-left: 3px solid #4ade80;">
+    <div style="font-weight: 700; color: #86efac; font-size: 0.9rem; margin-bottom: 4px;">BENDAHARA</div>
+    <div style="font-size: 0.8rem; color: var(--text-muted); line-height: 1.45;">
+      Dashboard, Kas (CRUD), Mahasiswa (CRUD), dan AI chat (tanpa simpan jadwal/integrasi).
+    </div>
+  </div>
+</div>
+
+<!-- Header Daftar Akun -->
+<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;">
+  <div>
+    <h2 style="font-size: 1.18rem; font-weight: 700; color: #fff;">Daftar Akun Dashboard</h2>
+    <p style="font-size: 0.84rem; color: var(--text-muted);">
+      Total: <%= (users || []).length %> akun terdaftar (bisa lebih dari 1 akun per role)
+    </p>
+  </div>
+  <button type="button" onclick="openModal('modalAddUser')" class="btn btn-primary btn-sm" style="padding: 9px 16px;">
+    <svg class="ic"><use href="#ic-plus"/></svg> Tambah Akun
+  </button>
+</div>
+
+<!-- Tabel Akun -->
+<div class="glass-card" style="padding: 14px 20px;">
+  <div class="table-responsive">
+    <table class="kas-table">
+      <thead>
+        <tr>
+          <th>NO</th>
+          <th>USERNAME</th>
+          <th>NAMA LENGKAP</th>
+          <th>ROLE</th>
+          <th>DIBUAT</th>
+          <th style="text-align: right;">AKSI</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (!users || users.length === 0) { %>
+          <tr>
+            <td colspan="6" style="text-align: center; padding: 32px; color: var(--text-dim);">
+              Belum ada akun terdaftar.
+            </td>
+          </tr>
+        <% } %>
+        <% (users || []).forEach((u, idx) => {
+             const isSelf = Number(u.id) === Number(user.id);
+             const badgeStyle = u.role === 'admin'
+               ? 'background: rgba(157, 113, 232, 0.22); color: #e9d5ff; border: 1px solid rgba(157, 113, 232, 0.45);'
+               : (u.role === 'sekretaris'
+                 ? 'background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4);'
+                 : 'background: rgba(74, 222, 128, 0.18); color: #86efac; border: 1px solid rgba(74, 222, 128, 0.4);');
+        %>
+          <tr>
+            <td><%= idx + 1 %></td>
+            <td>
+              <strong style="color: #fff;"><%= u.username %></strong>
+              <% if (isSelf) { %>
+                <span style="font-size: 0.72rem; color: var(--text-dim); margin-left: 6px;">(Anda)</span>
+              <% } %>
+            </td>
+            <td><%= u.full_name %></td>
+            <td>
+              <span class="badge" style="text-transform: uppercase; font-weight: 700; <%= badgeStyle %>"><%= u.role %></span>
+            </td>
+            <td style="white-space: nowrap; font-size: 0.82rem; color: var(--text-muted);">
+              <%= u.created_at ? new Date(u.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-' %>
+            </td>
+            <td style="text-align: right;">
+              <div class="kas-action-group">
+                <button
+                  type="button"
+                  data-id="<%= u.id %>"
+                  data-username="<%= u.username %>"
+                  data-fullname="<%= u.full_name %>"
+                  data-role="<%= u.role %>"
+                  data-self="<%= isSelf ? '1' : '0' %>"
+                  onclick="openEditUserModal(this)"
+                  class="btn btn-secondary btn-sm"
+                >
+                  <svg class="ic"><use href="#ic-edit"/></svg> Edit
+                </button>
+                <% if (!isSelf) { %>
+                  <form action="/users/delete/<%= u.id %>" method="POST" onsubmit="return confirm('Hapus akun <%= u.username %>?');" style="display: inline;">
+                    <button type="submit" class="btn btn-danger btn-sm">
+                      <svg class="ic"><use href="#ic-trash"/></svg> Hapus
+                    </button>
+                  </form>
+                <% } %>
+              </div>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Modal Tambah Akun -->
+<div class="modal-overlay" id="modalAddUser">
+  <div class="modal-content" style="max-width: 480px;">
+    <div class="card-header">
+      <h3 class="card-title"><svg class="ic"><use href="#ic-plus"/></svg> Tambah Akun Baru</h3>
+      <button type="button" onclick="closeModal('modalAddUser')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
+    <form action="/users/add" method="POST">
+      <div class="form-group">
+        <label for="addUsername">Username</label>
+        <input type="text" id="addUsername" name="username" placeholder="Contoh: sekretaris1" pattern="[a-zA-Z0-9._-]{3,50}" required>
+        <small style="color: var(--text-dim); margin-top: 4px;">3–50 karakter (huruf, angka, titik, garis bawah, atau strip).</small>
+      </div>
+      <div class="form-group">
+        <label for="addFullName">Nama Lengkap</label>
+        <input type="text" id="addFullName" name="full_name" placeholder="Contoh: Siti Rahma" required>
+      </div>
+      <div class="form-group">
+        <label for="addRole">Role Akses</label>
+        <select id="addRole" name="role" required>
+          <option value="sekretaris">Sekretaris</option>
+          <option value="bendahara">Bendahara</option>
+          <option value="admin">Admin</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="addPassword">Password</label>
+        <input type="password" id="addPassword" name="password" placeholder="Minimal 6 karakter" minlength="6" required>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" onclick="closeModal('modalAddUser')" class="btn btn-secondary">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Akun</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Edit Akun -->
+<div class="modal-overlay" id="modalEditUser">
+  <div class="modal-content" style="max-width: 480px;">
+    <div class="card-header">
+      <h3 class="card-title"><svg class="ic"><use href="#ic-edit"/></svg> Edit Akun: <span id="editUserTitle" style="color: #c4b5fd;"></span></h3>
+      <button type="button" onclick="closeModal('modalEditUser')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
+    <form id="formEditUser" method="POST">
+      <div class="form-group">
+        <label for="editFullName">Nama Lengkap</label>
+        <input type="text" id="editFullName" name="full_name" required>
+      </div>
+      <div class="form-group">
+        <label for="editRole">Role Akses</label>
+        <select id="editRole" name="role" required>
+          <option value="admin">Admin</option>
+          <option value="sekretaris">Sekretaris</option>
+          <option value="bendahara">Bendahara</option>
+        </select>
+        <small id="editSelfRoleHint" style="display: none; color: #fbbf24; margin-top: 4px;">
+          Role akun Anda sendiri tidak dapat diturunkan dari Admin.
+        </small>
+      </div>
+      <div class="form-group">
+        <label for="editNewPassword">Reset Password (Opsional)</label>
+        <input type="password" id="editNewPassword" name="new_password" placeholder="Kosongkan jika tidak ingin mengubah" minlength="6">
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" onclick="closeModal('modalEditUser')" class="btn btn-secondary">Batal</button>
+        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  function openEditUserModal(btn) {
+    const ds = btn.dataset;
+    document.getElementById('formEditUser').action = '/users/edit/' + ds.id;
+    document.getElementById('editUserTitle').textContent = ds.username;
+    document.getElementById('editFullName').value = ds.fullname || '';
+    document.getElementById('editNewPassword').value = '';
+
+    const roleSel = document.getElementById('editRole');
+    roleSel.value = ds.role || 'sekretaris';
+    const isSelf = ds.self === '1';
+    document.getElementById('editSelfRoleHint').style.display = isSelf ? 'block' : 'none';
+    Array.from(roleSel.options).forEach(opt => {
+      opt.disabled = isSelf && opt.value !== 'admin';
+    });
+
+    openModal('modalEditUser');
+  }
+</script>
+
+<%- include('layout/footer') %>

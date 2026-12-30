@@ -1,4 +1,10 @@
 <%- include('layout/header', { pageTitle: 'Siaran', pageDesc: 'Membuat siaran untuk memberi pengumuman di grup' }) %>
+<%
+  const msgRole = (typeof userRole !== 'undefined' && userRole)
+    ? userRole
+    : ((typeof user !== 'undefined' && user && user.role) ? String(user.role).toLowerCase() : 'admin');
+  const msgIsAdmin = msgRole === 'admin';
+%>
 
 <!-- Alerts -->
 <% if (msgStatus === 'template_saved') { %>
@@ -37,14 +43,18 @@
       <span class="status-dot"></span>
       Grup Utama: <%= settings.target_group_jid ? 'Terhubung' : 'Belum diatur' %>
     </span>
-    <span class="badge <%= settings.test_group_jid ? 'badge-waiting' : '' %>" style="<%= !settings.test_group_jid ? 'background: rgba(255,255,255,0.06); color: var(--text-dim); border: 1px solid var(--border-soft);' : '' %>">
-      Grup Testing: <%= settings.test_group_jid ? 'Terhubung' : 'Belum diatur' %>
-    </span>
+    <% if (msgIsAdmin) { %>
+      <span class="badge <%= settings.test_group_jid ? 'badge-waiting' : '' %>" style="<%= !settings.test_group_jid ? 'background: rgba(255,255,255,0.06); color: var(--text-dim); border: 1px solid var(--border-soft);' : '' %>">
+        Grup Testing: <%= settings.test_group_jid ? 'Terhubung' : 'Belum diatur' %>
+      </span>
+    <% } %>
   </div>
 
-  <button type="button" onclick="openModal('modalBotSettings')" class="btn btn-secondary btn-sm" style="padding: 8px 14px;">
-    <svg class="ic"><use href="#ic-settings"/></svg> Pengaturan Grup & Bot
-  </button>
+  <% if (msgIsAdmin) { %>
+    <button type="button" onclick="openModal('modalBotSettings')" class="btn btn-secondary btn-sm" style="padding: 8px 14px;">
+      <svg class="ic"><use href="#ic-settings"/></svg> Pengaturan Grup & Bot
+    </button>
+  <% } %>
 </div>
 
 <!-- Workspace 2 Kolom -->
@@ -56,8 +66,10 @@
         <h2 style="font-size: 1.15rem; font-weight: 700; color: #fff;">Pesan</h2>
         <select id="broadcastTarget" name="target" class="kas-select" style="min-width: 185px; font-size: 0.84rem;" aria-label="Tujuan Pengiriman">
           <option value="main">Grup Kelas Utama</option>
-          <option value="test">Grup Testing / Uji Coba</option>
-          <option value="all">Keduanya (Utama & Testing)</option>
+          <% if (msgIsAdmin) { %>
+            <option value="test">Grup Testing / Uji Coba</option>
+            <option value="all">Keduanya (Utama & Testing)</option>
+          <% } %>
         </select>
       </div>
 
@@ -159,6 +171,7 @@
                 <div style="font-size: 0.72rem; color: var(--text-dim);">Key: <code><%= t.key_name %></code></div>
               </div>
 
+              <% if (msgIsAdmin) { %>
               <div style="display: flex; gap: 6px; align-items: center;">
                 <% if (t.key_name !== 'broadcast_default') { %>
                   <form action="/messages/test-reminder" method="POST" style="margin: 0;">
@@ -173,6 +186,7 @@
                   <svg class="ic"><use href="#ic-save"/></svg> Simpan
                 </button>
               </div>
+              <% } %>
             </div>
 
             <form action="/messages/template/update" method="POST" id="tplForm_<%= idx %>" style="display: flex; flex-direction: column; gap: 10px;">
@@ -182,6 +196,7 @@
                 name="content"
                 id="tplContent_<%= idx %>"
                 class="siaran-tpl-textarea"
+                <%= msgIsAdmin ? '' : 'readonly' %>
                 required
               ><%= t.content %></textarea>
 
@@ -214,6 +229,7 @@
   </div>
 </div>
 
+<% if (msgIsAdmin) { %>
 <!-- Modal Pengaturan Sistem & Target Grup -->
 <div class="modal-overlay" id="modalBotSettings">
   <div class="modal-content" style="max-width: 520px;">
@@ -258,6 +274,7 @@
     </form>
   </div>
 </div>
+<% } %>
 
 <script>
   const DRAFT_KEY = 'chika_siaran_draft_v1';

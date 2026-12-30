@@ -14,27 +14,39 @@
   const todayConvs = (conversations || []).filter(c => new Date(c.updated_at || c.created_at).getTime() >= todayStart);
   const olderConvs = (conversations || []).filter(c => new Date(c.updated_at || c.created_at).getTime() < todayStart);
   const integ = (typeof integrations !== 'undefined' && integrations) ? integrations : { lms: {}, gmail: {} };
+  const aiRole = (typeof userRole !== 'undefined' && userRole)
+    ? userRole
+    : ((typeof user !== 'undefined' && user && user.role) ? String(user.role).toLowerCase() : 'admin');
+  const aiIsAdmin = aiRole === 'admin';
+  const aiCanSaveExams = aiRole === 'admin' || aiRole === 'sekretaris';
 %>
 
 <!-- Top Provider Selector & API Key Settings -->
 <div class="ai-topbar">
   <div class="ai-provider-bar">
-    <select id="aiProviderSelect" class="kas-select" style="min-width: 150px;" onchange="onProviderSelectChange()" aria-label="Pilih Provider AI">
-      <% Object.values(providersMap).forEach(p => { %>
-        <option value="<%= p.id %>" <%= curProvider === p.id ? 'selected' : '' %>>
-          <%= p.label %> <%= p.configured ? '' : '(Belum diatur)' %>
-        </option>
-      <% }) %>
-    </select>
+    <% if (aiIsAdmin) { %>
+      <select id="aiProviderSelect" class="kas-select" style="min-width: 150px;" onchange="onProviderSelectChange()" aria-label="Pilih Provider AI">
+        <% Object.values(providersMap).forEach(p => { %>
+          <option value="<%= p.id %>" <%= curProvider === p.id ? 'selected' : '' %>>
+            <%= p.label %> <%= p.configured ? '' : '(Belum diatur)' %>
+          </option>
+        <% }) %>
+      </select>
 
-    <select id="aiModelSelect" class="kas-select" style="min-width: 195px;" onchange="onModelSelectChange()" aria-label="Pilih Model AI">
-      <% const curProviderObj = providersMap[curProvider] || { models: [curModel] }; %>
-      <% (curProviderObj.models || [curModel]).forEach(m => { %>
-        <option value="<%= m %>" <%= curModel === m ? 'selected' : '' %>><%= m %></option>
-      <% }) %>
-    </select>
+      <select id="aiModelSelect" class="kas-select" style="min-width: 195px;" onchange="onModelSelectChange()" aria-label="Pilih Model AI">
+        <% const curProviderObj = providersMap[curProvider] || { models: [curModel] }; %>
+        <% (curProviderObj.models || [curModel]).forEach(m => { %>
+          <option value="<%= m %>" <%= curModel === m ? 'selected' : '' %>><%= m %></option>
+        <% }) %>
+      </select>
+    <% } else { %>
+      <span class="badge" style="background: rgba(157, 113, 232, 0.16); color: #e9d5ff; border: 1px solid rgba(157, 113, 232, 0.35); padding: 7px 12px;">
+        Model aktif: <%= curProvider %> · <%= curModel %>
+      </span>
+    <% } %>
   </div>
 
+  <% if (aiIsAdmin) { %>
   <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
     <a href="/integrasi" class="btn btn-secondary btn-sm" style="padding: 8px 14px;" id="btnOpenIntegrations">
       <svg class="ic"><use href="#ic-link"/></svg> Kelola Integrasi
@@ -46,6 +58,7 @@
       <svg class="ic"><use href="#ic-key"/></svg> Pengaturan API Key
     </button>
   </div>
+  <% } %>
 </div>
 
 <!-- Workspace 2 Kolom -->
@@ -111,9 +124,11 @@
               <div class="ai-exam-card" data-exams='<%- JSON.stringify(m.extractedExams) %>'>
                 <div class="ai-exam-card-head">
                   <strong style="font-size: 0.86rem; color: #e9d5ff;"><svg class="ic"><use href="#ic-calendar"/></svg> <%= m.extractedExams.length %> Jadwal Ujian Terdeteksi</strong>
-                  <button type="button" class="btn btn-primary btn-sm" onclick="saveExtractedExams(this)">
-                    <svg class="ic"><use href="#ic-save"/></svg> Simpan ke Jadwal Ujian
-                  </button>
+                  <% if (aiCanSaveExams) { %>
+                    <button type="button" class="btn btn-primary btn-sm" onclick="saveExtractedExams(this)">
+                      <svg class="ic"><use href="#ic-save"/></svg> Simpan ke Jadwal Ujian
+                    </button>
+                  <% } %>
                 </div>
                 <div class="table-responsive">
                   <table class="kas-table" style="font-size: 0.8rem;">
@@ -244,6 +259,7 @@
   </div>
 </div>
 
+<% if (aiIsAdmin) { %>
 <!-- Modal Pengaturan Provider & API Key -->
 <div class="modal-overlay" id="modalAiSettings">
   <div class="modal-content" style="max-width: 520px;">
@@ -320,8 +336,13 @@
     </form>
   </div>
 </div>
+<% } %>
 
 <script>
+  const AI_IS_ADMIN = <%- JSON.stringify(aiIsAdmin) %>;
+  const AI_CAN_SAVE_EXAMS = <%- JSON.stringify(aiCanSaveExams) %>;
+  const AI_DEFAULT_PROVIDER = <%- JSON.stringify(curProvider) %>;
+  const AI_DEFAULT_MODEL = <%- JSON.stringify(curModel) %>;
   const AI_PROVIDERS_MAP = <%- JSON.stringify(providersMap) %>;
   let currentConvId = <%- JSON.stringify(activeConvId) %>;
   let pendingAttachment = null;
@@ -337,6 +358,7 @@
   }
 
   async function persistProviderPreference(provider, model) {
+    if (!AI_IS_ADMIN) return;
     try {
       localStorage.setItem('chika_ai_pref', JSON.stringify({ provider, model }));
       await fetch('/api/ai/settings', {
@@ -665,9 +687,9 @@
         <div class="ai-exam-card" data-exams='${escapeHtml(JSON.stringify(msg.extractedExams))}'>
           <div class="ai-exam-card-head">
             <strong style="font-size: 0.86rem; color: #e9d5ff;"><svg class="ic"><use href="#ic-calendar"/></svg> ${msg.extractedExams.length} Jadwal Ujian Terdeteksi</strong>
-            <button type="button" class="btn btn-primary btn-sm" onclick="saveExtractedExams(this)">
+            ${AI_CAN_SAVE_EXAMS ? `<button type="button" class="btn btn-primary btn-sm" onclick="saveExtractedExams(this)">
               <svg class="ic"><use href="#ic-save"/></svg> Simpan ke Jadwal Ujian
-            </button>
+            </button>` : ''}
           </div>
           <div class="table-responsive">
             <table class="kas-table" style="font-size: 0.8rem;">
@@ -753,8 +775,8 @@
         body: JSON.stringify({
           conversation_id: currentConvId,
           message: msgText,
-          provider: providerSelect.value,
-          model: modelSelect.value,
+          provider: providerSelect ? providerSelect.value : AI_DEFAULT_PROVIDER,
+          model: modelSelect ? modelSelect.value : AI_DEFAULT_MODEL,
           attachment: attachmentToSend
         })
       });
@@ -866,8 +888,8 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          provider: providerSelect.value,
-          model: providerSelect.value === 'custom' && customModel ? customModel : modelSelect.value,
+          provider: providerSelect ? providerSelect.value : AI_DEFAULT_PROVIDER,
+          model: (providerSelect && providerSelect.value === 'custom' && customModel) ? customModel : (modelSelect ? modelSelect.value : AI_DEFAULT_MODEL),
           customUrl,
           customModel,
           keys

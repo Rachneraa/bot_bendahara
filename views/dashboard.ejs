@@ -11,7 +11,25 @@
     : (targetGroup || 'Belum diatur');
   const expensesList = (typeof recentExpenses !== 'undefined' && Array.isArray(recentExpenses)) ? recentExpenses : [];
   const weekSchedules = (typeof weeklySchedules !== 'undefined' && Array.isArray(weeklySchedules)) ? weeklySchedules : [];
+  const dashRole = (typeof userRole !== 'undefined' && userRole)
+    ? userRole
+    : ((typeof user !== 'undefined' && user && user.role) ? String(user.role).toLowerCase() : 'admin');
+  const canManageSchedule = dashRole === 'admin' || dashRole === 'sekretaris';
 %>
+
+<% if (typeof successMsg !== 'undefined' && successMsg) { %>
+  <div class="alert alert-success" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-check-circle"/></svg>
+    <span><%= successMsg %></span>
+  </div>
+<% } %>
+
+<% if (typeof errorMsg !== 'undefined' && errorMsg) { %>
+  <div class="alert alert-danger" style="margin-bottom: 0;">
+    <svg class="ic ic-lg"><use href="#ic-alert"/></svg>
+    <span><%= errorMsg %></span>
+  </div>
+<% } %>
 
 <!-- Top Bento Grid -->
 <section class="dashboard-bento">
@@ -81,7 +99,9 @@
 <section class="bento-card bento-schedule">
   <div class="bento-schedule-header">
     <h2 class="bento-schedule-title">JADWAL MINGGU INI</h2>
-    <a href="/schedules" class="btn btn-secondary btn-sm">Kelola Jadwal →</a>
+    <% if (canManageSchedule) { %>
+      <a href="/schedules" class="btn btn-secondary btn-sm">Kelola Jadwal →</a>
+    <% } %>
   </div>
 
   <% if (weekSchedules.length === 0) { %>

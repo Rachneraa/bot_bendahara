@@ -3,12 +3,17 @@
     ? botState
     : { status: 'disconnected', botNumber: null, pairingCode: null, qr: null };
   const modalBridge = typeof isBridge !== 'undefined' && isBridge;
+  const footerRole = (typeof userRole !== 'undefined' && userRole)
+    ? userRole
+    : ((typeof user !== 'undefined' && user && user.role) ? String(user.role).toLowerCase() : 'admin');
+  const footerIsAdmin = footerRole === 'admin';
 %>
       </main>
     </div>
   </div>
 
-  <!-- Modal Global Koneksi & Pairing WhatsApp (Diakses dari Sidebar) -->
+  <% if (footerIsAdmin) { %>
+  <!-- Modal Global Koneksi & Pairing WhatsApp (Khusus Admin) -->
   <div class="modal-overlay" id="modalPairing">
     <div class="modal-content" style="max-width: 520px;">
       <div class="card-header">
@@ -99,6 +104,74 @@
       </div>
     </div>
   </div>
+  <% } %>
+
+  <!-- Modal Ganti Password Akun Sendiri (Semua Role) -->
+  <div class="modal-overlay" id="modalChangePassword">
+    <div class="modal-content" style="max-width: 440px;">
+      <div class="card-header">
+        <h3 class="card-title"><svg class="ic"><use href="#ic-key"/></svg> Ganti Password</h3>
+        <button type="button" onclick="closeModal('modalChangePassword')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
+      </div>
+      <form id="formChangeOwnPassword" onsubmit="submitOwnPasswordChange(event)">
+        <div id="ownPasswordAlert" style="display: none; margin-bottom: 12px;"></div>
+        <div class="form-group">
+          <label for="ownCurrentPassword">Password Saat Ini</label>
+          <input type="password" id="ownCurrentPassword" name="current_password" required>
+        </div>
+        <div class="form-group">
+          <label for="ownNewPassword">Password Baru</label>
+          <input type="password" id="ownNewPassword" name="new_password" minlength="6" placeholder="Minimal 6 karakter" required>
+        </div>
+        <div class="form-group">
+          <label for="ownConfirmPassword">Konfirmasi Password Baru</label>
+          <input type="password" id="ownConfirmPassword" name="confirm_password" minlength="6" required>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px;">
+          <button type="button" onclick="closeModal('modalChangePassword')" class="btn btn-secondary">Batal</button>
+          <button type="submit" class="btn btn-primary" id="btnSubmitOwnPassword">Simpan Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    async function submitOwnPasswordChange(e) {
+      e.preventDefault();
+      const alertBox = document.getElementById('ownPasswordAlert');
+      const btn = document.getElementById('btnSubmitOwnPassword');
+      const cur = document.getElementById('ownCurrentPassword').value;
+      const next = document.getElementById('ownNewPassword').value;
+      const conf = document.getElementById('ownConfirmPassword').value;
+
+      alertBox.style.display = 'none';
+      btn.disabled = true;
+      btn.textContent = 'Menyimpan...';
+
+      try {
+        const resp = await fetch('/account/password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ current_password: cur, new_password: next, confirm_password: conf })
+        });
+        const data = await resp.json();
+        alertBox.className = data.success ? 'alert alert-success' : 'alert alert-danger';
+        alertBox.textContent = data.message || (data.success ? 'Password berhasil diperbarui!' : 'Gagal memperbarui password.');
+        alertBox.style.display = 'flex';
+        if (data.success) {
+          document.getElementById('formChangeOwnPassword').reset();
+          setTimeout(() => closeModal('modalChangePassword'), 1000);
+        }
+      } catch (err) {
+        alertBox.className = 'alert alert-danger';
+        alertBox.textContent = 'Terjadi kesalahan jaringan.';
+        alertBox.style.display = 'flex';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Simpan Password';
+      }
+    }
+  </script>
 
   <script src="/js/dashboard.js?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>"></script>
 </body>

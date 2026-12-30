@@ -11,6 +11,7 @@ import * as integrationService from '../services/integrationService.js';
 import * as gdriveService from '../services/gdriveService.js';
 import emailScheduleService, { toJakartaYmd } from '../services/emailScheduleService.js';
 import recipientService from '../services/recipientService.js';
+import userService from '../services/userService.js';
 import formatter from '../utils/formatter.js';
 import fs from 'fs';
 import path from 'path';
@@ -77,7 +78,11 @@ export async function requireAuth(req, res, next) {
     }
     return res.redirect('/login');
   }
+  const normalizedRole = userService.normalizeRole(req.session.user.role);
+  req.session.user.role = normalizedRole;
   res.locals.user = req.session.user;
+  res.locals.userRole = normalizedRole;
+  res.locals.roleLabels = userService.ROLE_LABELS;
   if (req.method === 'GET' && !req.path.startsWith('/api/')) {
     try {
       const resolved = await resolveBotState(req.path === '/');
@@ -89,6 +94,28 @@ export async function requireAuth(req, res, next) {
     }
   }
   return next();
+}
+
+/**
+ * Middleware pembatasan akses berdasarkan role ('admin', 'sekretaris', 'bendahara').
+ * HTML → redirect ke Dashboard dengan pesan error; /api/* → HTTP 403 JSON.
+ */
+export function requireRole(...allowedRoles) {
+  return (req, res, next) => {
+    const role = userService.normalizeRole(req.session?.user?.role);
+    if (allowedRoles.includes(role)) {
+      return next();
+    }
+    const wantsJson = req.path.startsWith('/api/') || String(req.headers.accept || '').includes('application/json');
+    if (wantsJson) {
+      return res.status(403).json({
+        success: false,
+        forbidden: true,
+        message: 'Akses ditolak. Akun Anda tidak memiliki izin untuk fitur ini.'
+      });
+    }
+    return res.redirect('/?error=' + encodeURIComponent('Akses ditolak. Anda tidak memiliki izin membuka halaman tersebut.'));
+  };
 }
 
 // Endpoint Health Check (untuk keep-alive cron & self-healing otomatis)
@@ -217,7 +244,8 @@ router.post('/login', async (req, res) => {
     req.session.user = {
       id: user.id,
       username: user.username,
-      fullName: user.full_name
+      fullName: user.full_name,
+      role: userService.normalizeRole(user.role)
     };
 
     res.redirect('/');
@@ -295,7 +323,9 @@ router.get('/', requireAuth, async (req, res) => {
       targetGroup,
       targetGroupName,
       testGroup,
-      formatter
+      formatter,
+      successMsg: req.query.success || null,
+      errorMsg: req.query.error || null
     });
   } catch (err) {
     res.status(500).send('Error loading dashboard: ' + err.message);
@@ -303,7 +333,7 @@ router.get('/', requireAuth, async (req, res) => {
 });
 
 // Endpoint minta pairing code via dashboard
-router.post('/api/bot/pair', requireAuth, async (req, res) => {
+router.post('/api/bot/pair', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { phoneNumber } = req.body;
     if (!phoneNumber) {
@@ -317,7 +347,7 @@ router.post('/api/bot/pair', requireAuth, async (req, res) => {
 });
 
 // Endpoint reset sesi WhatsApp secara bersih
-router.post('/api/bot/reset-session', requireAuth, async (req, res) => {
+router.post('/api/bot/reset-session', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     await resetAuthSession();
     res.json({ success: true, message: 'Sesi WhatsApp berhasil direset bersih. Silakan minta kode pairing baru.' });
@@ -498,7 +528,7 @@ router.post('/api/bridge/test-reminder', verifyBridge, async (req, res) => {
 });
 
 // Endpoint minta pairing code via dashboard
-router.post('/api/bot/pair', requireAuth, async (req, res) => {
+router.post('/api/bot/pair', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { phoneNumber } = req.body;
     if (!phoneNumber) {
@@ -611,7 +641,7 @@ router.get('/members', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/members/set-active-month', requireAuth, async (req, res) => {
+router.post('/members/set-active-month', requireAuth, requireRole('admin', 'bendahara'), async (req, res) => {
   try {
     const { semester, month, year } = req.body;
     await kasService.setActiveKasPeriod(semester, month, year);
@@ -621,7 +651,7 @@ router.post('/members/set-active-month', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/members/set-active-week', requireAuth, async (req, res) => {
+router.post('/members/set-active-week', requireAuth, requireRole('admin', 'bendahara'), async (req, res) => {
   try {
     const { active_week } = req.body;
     if (active_week) {
@@ -729,7 +759,7 @@ router.post('/members/delete/:id', requireAuth, async (req, res) => {
 });
 
 // Bayar iuran cepat dari web (Bulanan & Rollover)
-router.post('/members/pay-iuran', requireAuth, async (req, res) => {
+router.post('/members/pay-iuran', requireAuth, requireRole('admin', 'bendahara'), async (req, res) => {
   try {
     const { member_id, amount, month, year, semester, week_number } = req.body;
     const nominal = parseFloat(amount) || 10000;
@@ -799,11 +829,11 @@ async function renderSchedulesPage(activeTab, req, res) {
   }
 }
 
-router.get('/schedules', requireAuth, (req, res) => renderSchedulesPage('ringkasan', req, res));
-router.get('/schedules/harian', requireAuth, (req, res) => renderSchedulesPage('harian', req, res));
-router.get('/schedules/ujian', requireAuth, (req, res) => renderSchedulesPage('ujian', req, res));
+router.get('/schedules', requireAuth, requireRole('admin', 'sekretaris'), (req, res) => renderSchedulesPage('ringkasan', req, res));
+router.get('/schedules/harian', requireAuth, requireRole('admin', 'sekretaris'), (req, res) => renderSchedulesPage('harian', req, res));
+router.get('/schedules/ujian', requireAuth, requireRole('admin', 'sekretaris'), (req, res) => renderSchedulesPage('ujian', req, res));
 
-router.post('/schedules/sweat-week/set', requireAuth, async (req, res) => {
+router.post('/schedules/sweat-week/set', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
     const { exam_type, start_date, end_date, exceptions, exception_notes, broadcast_announcement } = req.body;
     let excList = [];
@@ -884,7 +914,7 @@ router.post('/schedules/sweat-week/set', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/sweat-week/reset', requireAuth, async (req, res) => {
+router.post('/schedules/sweat-week/reset', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   const dest = resolveScheduleRedirect(req, '/schedules');
   try {
     await jadwalService.resetSweatWeekConfig();
@@ -894,7 +924,7 @@ router.post('/schedules/sweat-week/reset', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/exams/add', requireAuth, async (req, res) => {
+router.post('/schedules/exams/add', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   const dest = resolveScheduleRedirect(req, '/schedules/ujian');
   try {
     const { exam_type, course_name, exam_date, start_time, end_time, room, exam_format, notes } = req.body;
@@ -914,7 +944,7 @@ router.post('/schedules/exams/add', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/exams/delete/:id', requireAuth, async (req, res) => {
+router.post('/schedules/exams/delete/:id', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   const dest = resolveScheduleRedirect(req, '/schedules/ujian');
   try {
     await jadwalService.deleteExamSchedule(req.params.id);
@@ -924,7 +954,7 @@ router.post('/schedules/exams/delete/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/exams/broadcast', requireAuth, async (req, res) => {
+router.post('/schedules/exams/broadcast', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   const dest = resolveScheduleRedirect(req, '/schedules/ujian');
   try {
     const { exam_type } = req.body;
@@ -970,7 +1000,7 @@ router.post('/schedules/exams/broadcast', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/add', requireAuth, async (req, res) => {
+router.post('/schedules/add', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     const { day_of_week, start_time, end_time, course_name, lecturer, note } = req.body;
@@ -988,7 +1018,7 @@ router.post('/schedules/add', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/edit/:id', requireAuth, async (req, res) => {
+router.post('/schedules/edit/:id', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     const { id } = req.params;
@@ -1008,7 +1038,7 @@ router.post('/schedules/edit/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/delete/:id', requireAuth, async (req, res) => {
+router.post('/schedules/delete/:id', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     await jadwalService.deleteSchedule(req.params.id);
@@ -1018,7 +1048,7 @@ router.post('/schedules/delete/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/toggle/:id', requireAuth, async (req, res) => {
+router.post('/schedules/toggle/:id', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     await jadwalService.toggleSchedule(req.params.id);
@@ -1028,7 +1058,7 @@ router.post('/schedules/toggle/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/task-note/:id', requireAuth, async (req, res) => {
+router.post('/schedules/task-note/:id', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     const { id } = req.params;
@@ -1040,7 +1070,7 @@ router.post('/schedules/task-note/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/task-note/:id/clear', requireAuth, async (req, res) => {
+router.post('/schedules/task-note/:id/clear', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   const dest = resolveScheduleRedirect(req, '/schedules/harian');
   try {
     const { id } = req.params;
@@ -1051,7 +1081,7 @@ router.post('/schedules/task-note/:id/clear', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/schedules/status/:id', requireAuth, async (req, res) => {
+router.post('/schedules/status/:id', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
     const { id } = req.params;
     const {
@@ -1190,7 +1220,7 @@ router.post('/schedules/status/:id', requireAuth, async (req, res) => {
 // -------------------------------------------------------------
 // 5. MANAJEMEN TEMPLATE PESAN & LIVE BROADCAST
 // -------------------------------------------------------------
-router.get('/messages', requireAuth, async (req, res) => {
+router.get('/messages', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
     const templates = await messageService.getTemplates();
     const settings = await messageService.getSettings();
@@ -1208,7 +1238,7 @@ router.get('/messages', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/messages/preview', requireAuth, async (req, res) => {
+router.post('/api/messages/preview', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
     const { message_text } = req.body;
     const rendered = await messageService.resolveBroadcastVariables(message_text || '', {
@@ -1222,7 +1252,7 @@ router.post('/api/messages/preview', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/messages/template/update', requireAuth, async (req, res) => {
+router.post('/messages/template/update', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { key_name, title, content } = req.body;
     await messageService.updateTemplate(key_name, { title, content });
@@ -1232,7 +1262,7 @@ router.post('/messages/template/update', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/messages/settings/update', requireAuth, async (req, res) => {
+router.post('/messages/settings/update', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { target_group_jid, test_group_jid, admin_numbers, weekly_dues_amount } = req.body;
     if (target_group_jid !== undefined) await messageService.setSetting('target_group_jid', target_group_jid.trim());
@@ -1245,9 +1275,11 @@ router.post('/messages/settings/update', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/messages/broadcast', requireAuth, async (req, res) => {
+router.post('/messages/broadcast', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
-    const { message_text, mention_all, target } = req.body;
+    const { message_text, mention_all } = req.body;
+    const isAdminUser = userService.normalizeRole(req.session?.user?.role) === 'admin';
+    const target = isAdminUser ? req.body.target : 'main';
     const targetGroup = await messageService.getSetting('target_group_jid');
     const testGroup = await messageService.getSetting('test_group_jid');
 
@@ -1302,7 +1334,7 @@ router.post('/messages/broadcast', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/messages/test-reminder', requireAuth, async (req, res) => {
+router.post('/messages/test-reminder', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { template_key, target } = req.body;
     const targetGroup = await messageService.getSetting('target_group_jid');
@@ -1350,7 +1382,7 @@ router.post('/messages/test-reminder', requireAuth, async (req, res) => {
 // -------------------------------------------------------------
 // 6. BUKU KAS & MUTASI
 // -------------------------------------------------------------
-router.get('/kas', requireAuth, async (req, res) => {
+router.get('/kas', requireAuth, requireRole('admin', 'bendahara'), async (req, res) => {
   try {
     const [
       saldoSummary,
@@ -1394,7 +1426,7 @@ router.get('/kas', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/kas/member-adjust', requireAuth, async (req, res) => {
+router.post('/kas/member-adjust', requireAuth, requireRole('admin', 'bendahara'), async (req, res) => {
   const { member_id, action, amount, month, year, semester } = req.body;
   const redirectQuery = `?semester=${encodeURIComponent(semester || 1)}&month=${encodeURIComponent(month || '')}&year=${encodeURIComponent(year || '')}`;
 
@@ -1443,7 +1475,7 @@ router.post('/kas/member-adjust', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/kas/add', requireAuth, async (req, res) => {
+router.post('/kas/add', requireAuth, requireRole('admin', 'bendahara'), async (req, res) => {
   try {
     const { type, amount, member_id, description } = req.body;
     const nominal = parseFloat(amount);
@@ -1467,7 +1499,7 @@ router.post('/kas/add', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/kas/bulk-add', requireAuth, async (req, res) => {
+router.post('/kas/bulk-add', requireAuth, requireRole('admin', 'bendahara'), async (req, res) => {
   try {
     const { mode, member_ids, default_amount, bulk_text, month, year, send_wa, wa_target } = req.body;
     const activePeriod = await kasService.getActiveKasPeriod();
@@ -1553,7 +1585,7 @@ router.post('/kas/bulk-add', requireAuth, async (req, res) => {
 });
 
 // Endpoint data status kas bulanan (JSON)
-router.get('/api/kas/monthly-status', requireAuth, async (req, res) => {
+router.get('/api/kas/monthly-status', requireAuth, requireRole('admin', 'bendahara'), async (req, res) => {
   try {
     const month = req.query.month ? parseInt(req.query.month, 10) : null;
     const year = req.query.year ? parseInt(req.query.year, 10) : null;
@@ -1567,7 +1599,7 @@ router.get('/api/kas/monthly-status', requireAuth, async (req, res) => {
 // -------------------------------------------------------------
 // PENGACAKAN KELOMPOK (SPIN)
 // -------------------------------------------------------------
-router.get('/spin', requireAuth, async (req, res) => {
+router.get('/spin', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
     const members = await kasService.getMembers(true);
     const history = await spinService.getSpinHistory(15);
@@ -1589,7 +1621,7 @@ router.get('/spin', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/spin/create', requireAuth, async (req, res) => {
+router.post('/api/spin/create', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
     const { title, mode, targetValue, members, femaleMembers, separateFemaleGroup } = req.body;
     if (!members || !Array.isArray(members) || members.length < 2) {
@@ -1624,7 +1656,7 @@ router.post('/api/spin/create', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/spin/broadcast/:id', requireAuth, async (req, res) => {
+router.post('/api/spin/broadcast/:id', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
     const spin = await spinService.getSpinById(req.params.id);
     if (!spin) {
@@ -1655,7 +1687,7 @@ router.post('/api/spin/broadcast/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/spin/delete/:id', requireAuth, async (req, res) => {
+router.post('/api/spin/delete/:id', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
     await spinService.deleteSpin(req.params.id);
     res.json({ success: true, message: 'Riwayat acak kelompok berhasil dihapus.' });
@@ -1698,7 +1730,7 @@ router.get('/ai', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/integrasi', requireAuth, async (req, res) => {
+router.get('/integrasi', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const [integrations, aiConfig] = await Promise.all([
       integrationService.getIntegrationStatus(messageService),
@@ -1725,12 +1757,12 @@ router.get('/integrasi', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/ai/integrasi', requireAuth, (req, res) => {
+router.get('/ai/integrasi', requireAuth, requireRole('admin'), (req, res) => {
   const qs = new URLSearchParams(req.query).toString();
   res.redirect('/integrasi' + (qs ? `?${qs}` : ''));
 });
 
-router.get('/integrasi/gmail/filter', requireAuth, async (req, res) => {
+router.get('/integrasi/gmail/filter', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const integrations = await integrationService.getIntegrationStatus(messageService);
     res.render('gmail-filter', {
@@ -1742,7 +1774,7 @@ router.get('/integrasi/gmail/filter', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/integrasi/gmail/sandbox', requireAuth, async (req, res) => {
+router.get('/integrasi/gmail/sandbox', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const [integrations, testGroupJid] = await Promise.all([
       integrationService.getIntegrationStatus(messageService),
@@ -1759,7 +1791,7 @@ router.get('/integrasi/gmail/sandbox', requireAuth, async (req, res) => {
   }
 });
 
-router.get(['/ai/integrasi/gdrive/auth', '/integrasi/gdrive/auth'], requireAuth, async (req, res) => {
+router.get(['/ai/integrasi/gdrive/auth', '/integrasi/gdrive/auth'], requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const cfg = await gdriveService.getGdriveConfig(messageService);
     if (!cfg.clientId || !cfg.clientSecret) {
@@ -1779,7 +1811,7 @@ router.get(['/ai/integrasi/gdrive/auth', '/integrasi/gdrive/auth'], requireAuth,
   }
 });
 
-router.get('/ai/integrasi/gdrive/callback', requireAuth, async (req, res) => {
+router.get('/ai/integrasi/gdrive/callback', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     if (req.query.error) {
       throw new Error(`OAuth Google dibatalkan / gagal: ${req.query.error}`);
@@ -1825,7 +1857,7 @@ router.get('/ai/integrasi/gdrive/callback', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/api/ai/gdrive/mapping-options', requireAuth, async (req, res) => {
+router.get('/api/ai/gdrive/mapping-options', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const refreshLive = req.query.refresh === '1';
     const [cfg, courses] = await Promise.all([
@@ -1895,7 +1927,7 @@ router.delete('/api/ai/conversations/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/ai/settings', requireAuth, async (req, res) => {
+router.post('/api/ai/settings', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { provider, model, keys, customUrl, customModel } = req.body;
     await aiService.saveAIConfig({ provider, model, keys, customUrl, customModel }, messageService);
@@ -1917,13 +1949,16 @@ router.post('/api/ai/chat', requireAuth, async (req, res) => {
     }
 
     const aiConfig = await aiService.getAIConfig(messageService);
-    const chosenProvider = (provider && aiService.AI_PROVIDERS[provider]) ? provider : aiConfig.provider;
-    const chosenModel = (model && String(model).trim())
+    const isAdminUser = userService.normalizeRole(req.session?.user?.role) === 'admin';
+    const chosenProvider = (isAdminUser && provider && aiService.AI_PROVIDERS[provider]) ? provider : aiConfig.provider;
+    const chosenModel = (isAdminUser && model && String(model).trim())
       ? String(model).trim()
       : (chosenProvider === aiConfig.provider ? aiConfig.model : aiService.AI_PROVIDERS[chosenProvider].defaultModel);
 
-    // Simpan preferensi provider & model terakhir ke memori pengaturan
-    await aiService.saveAIConfig({ provider: chosenProvider, model: chosenModel }, messageService);
+    // Hanya Admin yang boleh mengubah preferensi provider & model global server
+    if (isAdminUser) {
+      await aiService.saveAIConfig({ provider: chosenProvider, model: chosenModel }, messageService);
+    }
 
     const apiKey = await aiService.getProviderApiKey(chosenProvider, messageService);
 
@@ -2012,7 +2047,7 @@ router.post('/api/ai/chat', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/ai/save-exams', requireAuth, async (req, res) => {
+router.post('/api/ai/save-exams', requireAuth, requireRole('admin', 'sekretaris'), async (req, res) => {
   try {
     const { exams } = req.body;
     if (!Array.isArray(exams) || exams.length === 0) {
@@ -2048,7 +2083,7 @@ router.post('/api/ai/save-exams', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/ai/integrations', requireAuth, async (req, res) => {
+router.post('/api/ai/integrations', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const {
       action,
@@ -2175,7 +2210,7 @@ router.post('/api/ai/integrations', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/ai/integrations/gmail-filter', requireAuth, async (req, res) => {
+router.post('/api/ai/integrations/gmail-filter', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { filterKeywords, excludeKeywords } = req.body || {};
     await Promise.all([
@@ -2193,7 +2228,7 @@ router.post('/api/ai/integrations/gmail-filter', requireAuth, async (req, res) =
   }
 });
 
-router.post('/api/ai/integrations/gmail-filter/test', requireAuth, async (req, res) => {
+router.post('/api/ai/integrations/gmail-filter/test', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { filterKeywords, excludeKeywords, saveFirst } = req.body || {};
     if (saveFirst) {
@@ -2213,7 +2248,7 @@ router.post('/api/ai/integrations/gmail-filter/test', requireAuth, async (req, r
   }
 });
 
-router.post('/api/ai/integrations/gmail-sandbox', requireAuth, async (req, res) => {
+router.post('/api/ai/integrations/gmail-sandbox', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { from, subject, date, body, referenceDateStr } = req.body || {};
     const sim = await emailScheduleService.simulateEmailScheduleChange(messageService, {
@@ -2229,7 +2264,7 @@ router.post('/api/ai/integrations/gmail-sandbox', requireAuth, async (req, res) 
   }
 });
 
-router.post('/api/ai/integrations/gmail-sandbox/send-test', requireAuth, async (req, res) => {
+router.post('/api/ai/integrations/gmail-sandbox/send-test', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const testGroupJid = String(await messageService.getSetting('test_group_jid', '')).trim();
     if (!testGroupJid) {
@@ -2257,7 +2292,7 @@ router.post('/api/ai/integrations/gmail-sandbox/send-test', requireAuth, async (
   }
 });
 
-router.post('/api/ai/integrations/test', requireAuth, async (req, res) => {
+router.post('/api/ai/integrations/test', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { target } = req.body;
     if (target === 'lms') {
@@ -2333,7 +2368,7 @@ router.post('/api/ai/integrations/test', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/ai/gdrive/test-upload', requireAuth, async (req, res) => {
+router.post('/api/ai/gdrive/test-upload', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const testGroupJid = String(await messageService.getSetting('test_group_jid', '')).trim();
     if (!testGroupJid) {
@@ -2482,7 +2517,7 @@ router.post('/api/ai/gdrive/test-upload', requireAuth, async (req, res) => {
 // -------------------------------------------------------------
 // KELOLA PENERIMA PESAN WHATSAPP (/pesan)
 // -------------------------------------------------------------
-router.get('/pesan', requireAuth, async (req, res) => {
+router.get('/pesan', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const [recipients, targetGroupJid, testGroupJid] = await Promise.all([
       recipientService.listRecipients(),
@@ -2500,7 +2535,7 @@ router.get('/pesan', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/api/pesan', requireAuth, async (req, res) => {
+router.get('/api/pesan', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const recipients = await recipientService.listRecipients();
     res.json({ success: true, recipients });
@@ -2509,7 +2544,7 @@ router.get('/api/pesan', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/api/pesan/groups', requireAuth, async (req, res) => {
+router.get('/api/pesan/groups', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     let groups = [];
     if (bridgeService.isBridgeMode()) {
@@ -2524,7 +2559,7 @@ router.get('/api/pesan/groups', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/pesan', requireAuth, async (req, res) => {
+router.post('/api/pesan', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { name, target, type, allow_ai, allow_gmail, allow_lms, allow_bot } = req.body;
     const id = await recipientService.createRecipient({
@@ -2555,7 +2590,7 @@ router.patch('/api/pesan/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.delete('/api/pesan/:id', requireAuth, async (req, res) => {
+router.delete('/api/pesan/:id', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     if (!id) return res.status(400).json({ success: false, message: 'ID tidak valid.' });
@@ -2567,7 +2602,7 @@ router.delete('/api/pesan/:id', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/api/pesan/:id/test', requireAuth, async (req, res) => {
+router.post('/api/pesan/:id/test', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     const recipients = await recipientService.listRecipients();
@@ -2595,6 +2630,70 @@ router.post('/api/pesan/:id/test', requireAuth, async (req, res) => {
     }
 
     res.json({ success: true, message: `Pesan tes berhasil dikirim ke ${rec.name} (${rec.displayTarget}).` });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// KELOLA AKUN & MULTI-ROLE (KHUSUS ADMIN) + GANTI PASSWORD SENDIRI
+// -------------------------------------------------------------
+router.get('/users', requireAuth, requireRole('admin'), async (req, res) => {
+  try {
+    const users = await userService.listUsers();
+    res.render('users', {
+      user: req.session.user,
+      users,
+      successMsg: req.query.success || null,
+      errorMsg: req.query.error || null
+    });
+  } catch (err) {
+    res.status(500).send('Error: ' + err.message);
+  }
+});
+
+router.post('/users/add', requireAuth, requireRole('admin'), async (req, res) => {
+  try {
+    const { username, full_name, role, password } = req.body;
+    await userService.createUser({ username, full_name, role, password });
+    res.redirect('/users?success=' + encodeURIComponent(`Akun "${username}" berhasil ditambahkan!`));
+  } catch (err) {
+    res.redirect('/users?error=' + encodeURIComponent(err.message));
+  }
+});
+
+router.post('/users/edit/:id', requireAuth, requireRole('admin'), async (req, res) => {
+  try {
+    const { full_name, role, new_password } = req.body;
+    const updated = await userService.updateUser(req.params.id, { full_name, role, new_password }, req.session.user.id);
+    if (Number(req.params.id) === Number(req.session.user.id) && updated) {
+      req.session.user.fullName = updated.full_name;
+      req.session.user.role = userService.normalizeRole(updated.role);
+    }
+    res.redirect('/users?success=' + encodeURIComponent('Data akun berhasil diperbarui!'));
+  } catch (err) {
+    res.redirect('/users?error=' + encodeURIComponent(err.message));
+  }
+});
+
+router.post('/users/delete/:id', requireAuth, requireRole('admin'), async (req, res) => {
+  try {
+    await userService.deleteUser(req.params.id, req.session.user.id);
+    res.redirect('/users?success=' + encodeURIComponent('Akun berhasil dihapus!'));
+  } catch (err) {
+    res.redirect('/users?error=' + encodeURIComponent(err.message));
+  }
+});
+
+router.post('/account/password', requireAuth, async (req, res) => {
+  try {
+    const { current_password, new_password, confirm_password } = req.body;
+    await userService.changeOwnPassword(req.session.user.id, {
+      current_password,
+      new_password,
+      confirm_password
+    });
+    res.json({ success: true, message: 'Password berhasil diperbarui!' });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
   }

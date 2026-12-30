@@ -7,7 +7,21 @@
   const statusClass = isConnected ? 'is-connected' : (isWaiting ? 'is-waiting' : 'is-disconnected');
   const statusLabel = isConnected ? 'BOT TERSAMBUNG' : (isWaiting ? 'MENUNGGU KODE' : 'BOT TERPUTUS');
 
-  let formattedBotNumber = 'Klik untuk pairing WA';
+  const currentRole = (typeof userRole !== 'undefined' && userRole)
+    ? userRole
+    : ((typeof user !== 'undefined' && user && user.role) ? String(user.role).toLowerCase() : 'admin');
+  const isAdminRole = currentRole === 'admin';
+  const isSekretarisRole = currentRole === 'sekretaris';
+  const isBendaharaRole = currentRole === 'bendahara';
+  const currentUserName = (typeof user !== 'undefined' && user && (user.fullName || user.username)) ? (user.fullName || user.username) : 'User';
+  const currentRoleBadge = currentRole === 'admin' ? 'ADMIN' : (currentRole === 'sekretaris' ? 'SEKRETARIS' : 'BENDAHARA');
+  const roleBadgeColor = currentRole === 'admin'
+    ? 'background: rgba(157,113,232,0.22); color: #e9d5ff; border: 1px solid rgba(157,113,232,0.45);'
+    : (currentRole === 'sekretaris'
+      ? 'background: rgba(56,189,248,0.18); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.4);'
+      : 'background: rgba(74,222,128,0.18); color: #86efac; border: 1px solid rgba(74,222,128,0.4);');
+
+  let formattedBotNumber = isAdminRole ? 'Klik untuk pairing WA' : 'Status bot WhatsApp';
   if (safeBot.botNumber) {
     const cleanNum = String(safeBot.botNumber).split(':')[0].replace(/\D/g, '');
     const localNum = cleanNum.startsWith('62') ? '0' + cleanNum.slice(2) : cleanNum;
@@ -66,31 +80,47 @@
           <span class="sidebar-avatar-fallback" aria-hidden="true"><svg class="ic"><use href="#ic-bot"/></svg></span>
         </div>
 
-        <button
-          type="button"
-          id="waStatusContainer"
-          data-status="<%= safeBot.status %>"
-          class="bot-status-trigger <%= statusClass %>"
-          onclick="openModal('modalPairing')"
-          title="Kelola koneksi & pairing WhatsApp"
-        >
-          <span class="bot-status-row">
-            <span class="status-dot"></span>
-            <span class="bot-status-text"><%= statusLabel %></span>
-          </span>
-          <span class="bot-status-sub"><%= formattedBotNumber %></span>
-        </button>
-
-        <% if (!isConnected) { %>
-          <button type="button" onclick="openModal('modalPairing')" class="sidebar-pair-btn">
-            <svg class="ic"><use href="#ic-link"/></svg> Hubungkan / Pairing WA
+        <% if (isAdminRole) { %>
+          <button
+            type="button"
+            id="waStatusContainer"
+            data-status="<%= safeBot.status %>"
+            class="bot-status-trigger <%= statusClass %>"
+            onclick="openModal('modalPairing')"
+            title="Kelola koneksi & pairing WhatsApp"
+          >
+            <span class="bot-status-row">
+              <span class="status-dot"></span>
+              <span class="bot-status-text"><%= statusLabel %></span>
+            </span>
+            <span class="bot-status-sub"><%= formattedBotNumber %></span>
           </button>
-        <% } %>
 
-        <% if (safeBot.pairingCode) { %>
-          <div class="sidebar-pairing-pill" id="activePairingBox" data-created-at="<%= safeBot.pairingCodeCreatedAt || 0 %>">
-            <span class="sidebar-pairing-label">Kode: <strong><%= safeBot.pairingCode %></strong></span>
-            <span class="sidebar-pairing-timer" id="pairingTimerInfo"><span id="timerSeconds">60</span>d</span>
+          <% if (!isConnected) { %>
+            <button type="button" onclick="openModal('modalPairing')" class="sidebar-pair-btn">
+              <svg class="ic"><use href="#ic-link"/></svg> Hubungkan / Pairing WA
+            </button>
+          <% } %>
+
+          <% if (safeBot.pairingCode) { %>
+            <div class="sidebar-pairing-pill" id="activePairingBox" data-created-at="<%= safeBot.pairingCodeCreatedAt || 0 %>">
+              <span class="sidebar-pairing-label">Kode: <strong><%= safeBot.pairingCode %></strong></span>
+              <span class="sidebar-pairing-timer" id="pairingTimerInfo"><span id="timerSeconds">60</span>d</span>
+            </div>
+          <% } %>
+        <% } else { %>
+          <div
+            id="waStatusContainer"
+            data-status="<%= safeBot.status %>"
+            class="bot-status-trigger <%= statusClass %>"
+            style="cursor: default;"
+            title="Status koneksi WhatsApp Bot (read-only)"
+          >
+            <span class="bot-status-row">
+              <span class="status-dot"></span>
+              <span class="bot-status-text"><%= statusLabel %></span>
+            </span>
+            <span class="bot-status-sub"><%= formattedBotNumber %></span>
           </div>
         <% } %>
       </div>
@@ -104,6 +134,7 @@
             <span><%= currentPath === '/' ? 'DASHBOARD' : 'Dashboard' %></span>
           </a>
         </li>
+        <% if (isAdminRole || isBendaharaRole) { %>
         <li class="nav-item <%= currentPath === '/kas' ? 'active' : '' %>">
           <a href="/kas">
             <span class="nav-icon" aria-hidden="true">
@@ -112,6 +143,7 @@
             <span>Kas</span>
           </a>
         </li>
+        <% } %>
         <li class="nav-item <%= currentPath === '/members' ? 'active' : '' %>">
           <a href="/members">
             <span class="nav-icon" aria-hidden="true">
@@ -120,6 +152,7 @@
             <span>Mahasiswa</span>
           </a>
         </li>
+        <% if (isAdminRole || isSekretarisRole) { %>
         <li class="nav-item <%= currentPath === '/messages' ? 'active' : '' %>">
           <a href="/messages">
             <span class="nav-icon" aria-hidden="true">
@@ -144,6 +177,7 @@
             <span>Jadwal</span>
           </a>
         </li>
+        <% } %>
         <li class="nav-item <%= currentPath === '/ai' ? 'active' : '' %>">
           <a href="/ai">
             <span class="nav-icon" aria-hidden="true">
@@ -152,6 +186,7 @@
             <span>AI (beta)</span>
           </a>
         </li>
+        <% if (isAdminRole) { %>
         <li class="nav-item <%= (currentPath === '/integrasi' || currentPath.startsWith('/integrasi/') || currentPath.startsWith('/ai/integrasi')) ? 'active' : '' %>">
           <a href="/integrasi">
             <span class="nav-icon" aria-hidden="true">
@@ -168,9 +203,27 @@
             <span>Kelola Pesan</span>
           </a>
         </li>
+        <li class="nav-item <%= (currentPath === '/users' || currentPath.startsWith('/users/')) ? 'active' : '' %>">
+          <a href="/users">
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            </span>
+            <span>Kelola Akun</span>
+          </a>
+        </li>
+        <% } %>
       </ul>
 
-      <div class="sidebar-footer">
+      <div class="sidebar-footer" style="display: flex; flex-direction: column; gap: 8px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);">
+          <div style="min-width: 0;">
+            <div style="font-size: 0.8rem; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><%= currentUserName %></div>
+            <span style="display: inline-block; margin-top: 2px; font-size: 0.62rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; letter-spacing: 0.04em; <%= roleBadgeColor %>"><%= currentRoleBadge %></span>
+          </div>
+          <button type="button" onclick="openModal('modalChangePassword')" class="btn btn-secondary btn-sm" style="padding: 5px 8px; font-size: 0.72rem; flex-shrink: 0;" title="Ganti password akun Anda">
+            <svg class="ic"><use href="#ic-key"/></svg>
+          </button>
+        </div>
         <a href="/logout" class="sidebar-logout" title="Keluar dari dashboard">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>

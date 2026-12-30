@@ -32,6 +32,7 @@ process.on('exit', (code) => {
 import { initDatabase, createMySqlSessionStore } from './config/database.js';
 import { initBaileys, botState } from './src/bot/baileys.js';
 import { startScheduler } from './src/services/scheduler.js';
+import userService from './src/services/userService.js';
 import webRoutes from './src/routes/webRoutes.js';
 
 dotenv.config();
@@ -87,6 +88,8 @@ async function bootstrap() {
   const dbConnected = await initDatabase();
   if (!dbConnected) {
     console.warn('[SERVER] Database MySQL belum siap, aplikasi tetap berjalan dalam mode terbatas.');
+  } else {
+    await userService.ensureUsersRoleSchema();
   }
 
   // 2. Jalankan Server Web Express
