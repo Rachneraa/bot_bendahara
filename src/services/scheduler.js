@@ -99,13 +99,7 @@ export async function processNewGmailEmails(triggerSource = 'cron') {
         console.warn(`[SCHEDULER] Gagal analisis perubahan jadwal email ${key}:`, aiErr.message);
       }
 
-      const bodyText = em.body ? `\n\n📝 *Isi Email:*\n${em.body}` : '';
-      const msg =
-        `📧 *NOTIFIKASI EMAIL GMAIL*\n\n` +
-        `📌 *${em.subject || '(Tanpa Subjek)'}*\n` +
-        `👤 *Dari:* ${em.from || '-'}\n` +
-        `🕒 *Waktu:* ${em.date || '-'}` +
-        `${bodyText}${adminScheduleNote}`;
+      const msg = emailScheduleService.formatGmailWhatsappMessage(em, adminScheduleNote);
 
       let sentCount = 0;
       for (const recipient of gmailTargets) {

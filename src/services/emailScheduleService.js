@@ -176,6 +176,38 @@ export function buildScheduleChangeGroupMessage({ action, schedules, parsed, met
   );
 }
 
+export function stripUnikomMetaFromBody(body = '') {
+  const text = String(body || '');
+  const meta = extractUnikomMeta(text);
+  if (meta.courseName || meta.className) {
+    return text
+      .replace(/\s*Dari\s*:[^\r\n]+(?:\s*Mata Kuliah\s*:[^\r\n]+)?(?:\s*Kelas\s*:[^\r\n]+)?\s*$/i, '')
+      .replace(/\s*Mata Kuliah\s*:[^\r\n]+(?:\s*Kelas\s*:[^\r\n]+)?\s*$/i, '')
+      .replace(/\s*Kelas\s*:[^\r\n]+\s*$/i, '')
+      .trim();
+  }
+  return text.trim();
+}
+
+export function formatGmailWhatsappMessage(em = {}, adminScheduleNote = '') {
+  const meta = extractUnikomMeta(em.body || '');
+  const cleanBody = stripUnikomMetaFromBody(em.body || '');
+  const senderDisplay = meta.lecturer || em.from || '-';
+  const subjectDisplay = em.subject || '(Tanpa Subjek)';
+
+  const headerLines = [
+    `📩 *GUYSS ADA EMAIL MASUK* 📩`,
+    ``,
+    `👥 Dari : ${senderDisplay}`
+  ];
+  if (meta.courseName) headerLines.push(`📚 Mata Kuliah : ${meta.courseName}`);
+  if (meta.className) headerLines.push(`📍 Kelas : ${meta.className}`);
+  headerLines.push(`📌 Subjek : ${subjectDisplay}`);
+
+  const bodySection = cleanBody ? `\n\n📭 *ISI EMAIL:*\n${cleanBody}` : '';
+  return `${headerLines.join('\n')}${bodySection}${adminScheduleNote || ''}`;
+}
+
 export function buildScheduleChangeAdminNote({ action, schedules, parsed }) {
   const listStr = schedules.map(s => `${s.course_name} (${s.day_of_week})`).join(', ');
   const firstCourse = schedules[0]?.course_name || 'matkul';
@@ -506,5 +538,7 @@ export default {
   simulateEmailScheduleChange,
   applyEmailScheduleChange,
   buildScheduleChangeGroupMessage,
-  buildScheduleChangeAdminNote
+  buildScheduleChangeAdminNote,
+  stripUnikomMetaFromBody,
+  formatGmailWhatsappMessage
 };
