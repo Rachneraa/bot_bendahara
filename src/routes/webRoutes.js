@@ -12,6 +12,7 @@ import * as gdriveService from '../services/gdriveService.js';
 import emailScheduleService, { toJakartaYmd } from '../services/emailScheduleService.js';
 import recipientService from '../services/recipientService.js';
 import userService from '../services/userService.js';
+import excelService from '../services/excelService.js';
 import formatter from '../utils/formatter.js';
 import fs from 'fs';
 import path from 'path';
@@ -1451,7 +1452,7 @@ router.get('/kas', requireAuth, requireRole('admin', 'bendahara'), async (req, r
   try {
     const [
       saldoSummary,
-      transactions,
+      transactionCount,
       members,
       periodData,
       monthsList,
@@ -1459,7 +1460,7 @@ router.get('/kas', requireAuth, requireRole('admin', 'bendahara'), async (req, r
       testGroup
     ] = await Promise.all([
       kasService.getSaldoSummary(),
-      kasService.getRecentTransactions(50),
+      kasService.getTransactionCount(),
       kasService.getMembers(true),
       resolvePeriodSelection(req.query),
       Promise.resolve(kasService.getAllMonthsList()),
@@ -1470,7 +1471,7 @@ router.get('/kas', requireAuth, requireRole('admin', 'bendahara'), async (req, r
     res.render('kas', {
       user: req.session.user,
       saldoSummary,
-      transactions,
+      transactionCount,
       members,
       ...periodData,
       activeMonth: periodData.activePeriod.month,
@@ -1488,6 +1489,53 @@ router.get('/kas', requireAuth, requireRole('admin', 'bendahara'), async (req, r
     });
   } catch (err) {
     res.status(500).send('Error: ' + err.message);
+  }
+});
+
+router.get('/kas/export-excel', requireAuth, requireRole('admin', 'bendahara'), async (req, res) => {
+  try {
+    const scope = req.query.scope === 'month' ? 'month' : 'all';
+    const type = ['masuk', 'keluar'].includes(req.query.type) ? req.query.type : 'all';
+    const activePeriod = await kasService.getActiveKasPeriod();
+    const targetMonth = parseInt(req.query.month, 10) || activePeriod.month;
+    const targetYear = parseInt(req.query.year, 10) || activePeriod.year;
+
+    const [transactions, monthlyStatus] = await Promise.all([
+      kasService.getTransactionsForExport({
+        month: scope === 'month' ? targetMonth : null,
+        year: scope === 'month' ? targetYear : null,
+        type
+      }),
+      kasService.getMonthlyStatus(targetMonth, targetYear)
+    ]);
+
+    const scopeLabel = scope === 'month'
+      ? `${monthlyStatus.monthName} ${targetYear}`
+      : 'Semua Transaksi';
+    const typeLabel = type === 'masuk'
+      ? 'Pemasukan'
+      : (type === 'keluar' ? 'Pengeluaran' : 'Semua Tipe');
+
+    const buffer = await excelService.buildKasReportWorkbookBuffer({
+      transactions,
+      monthlyStatus,
+      scopeLabel,
+      typeLabel
+    });
+
+    const fileSuffix = scope === 'month'
+      ? `${String(monthlyStatus.monthName || 'Bulan').replace(/\s+/g, '-')}-${targetYear}`
+      : 'Semua';
+    const typeSuffix = type === 'all' ? '' : `-${type}`;
+    const filename = `Laporan-Kas-IF4-${fileSuffix}${typeSuffix}.xlsx`;
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', buffer.length);
+    return res.send(buffer);
+  } catch (err) {
+    console.error('[KAS EXPORT EXCEL ERROR]', err);
+    return res.redirect('/kas?error=' + encodeURIComponent('Gagal membuat file Excel: ' + err.message));
   }
 });
 

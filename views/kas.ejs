@@ -211,12 +211,12 @@
   </div>
 </div>
 
-<!-- Bagian Riwayat Mutasi Kas & Tombol Pengeluaran / Pemasukan -->
+<!-- Bagian Riwayat Mutasi Kas (Export Excel agar halaman tetap ringan) -->
 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-top: 8px;">
   <div>
-    <h2 class="kas-section-title">Riwayat Mutasi Kas Terakhir</h2>
+    <h2 class="kas-section-title">Riwayat Mutasi Kas</h2>
     <p class="kas-section-sub">
-      Menampilkan transaksi yang dicatat via Bot WhatsApp maupun Web Dashboard.
+      Unduh laporan lengkap dalam format Excel (.xlsx) agar halaman kas tetap ringan.
     </p>
   </div>
   <div style="display: flex; gap: 10px; flex-wrap: wrap;">
@@ -229,64 +229,82 @@
   </div>
 </div>
 
-<!-- Tabel Riwayat Mutasi -->
-<div class="glass-card" style="padding: 16px 20px;">
-  <div class="table-responsive">
-    <table>
-      <thead>
-        <tr>
-          <th>Tanggal & Jam</th>
-          <th>Tipe</th>
-          <th>Nominal</th>
-          <th>Keterangan / Anggota</th>
-          <th>Sumber</th>
-          <th>Dicatat Oleh</th>
-        </tr>
-      </thead>
-      <tbody>
-        <% if (transactions.length === 0) { %>
-          <tr>
-            <td colspan="6" style="text-align: center; padding: 36px; color: var(--text-dim);">
-              Belum ada riwayat transaksi kas yang dicatat.
-            </td>
-          </tr>
-        <% } %>
-        <% transactions.forEach(t => { %>
-          <tr>
-            <td style="color: var(--text-muted); font-size: 0.82rem;">
-              <%= new Date(t.created_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) %>
-            </td>
-            <td>
-              <% if (t.type === 'masuk') { %>
-                <span class="badge badge-connected"><span class="status-dot"></span> Pemasukan</span>
-              <% } else { %>
-                <span class="badge badge-disconnected"><span class="status-dot"></span> Pengeluaran</span>
-              <% } %>
-            </td>
-            <td>
-              <strong style="color: <%= t.type === 'masuk' ? '#4ade80' : '#f87171' %>; font-size: 0.95rem;">
-                <%= t.type === 'masuk' ? '+' : '-' %> <%= formatter.formatRupiah(t.amount) %>
-              </strong>
-            </td>
-            <td>
-              <strong style="color: #fff;"><%= t.description %></strong>
-              <% if (t.member_name) { %>
-                <br><span style="font-size: 0.78rem; color: var(--accent-light);"><svg class="ic"><use href="#ic-user"/></svg> <%= t.member_name %></span>
-              <% } %>
-            </td>
-            <td>
-              <span class="badge" style="background: rgba(255, 255, 255, 0.05); color: var(--text-muted);">
-                <svg class="ic"><use href="#ic-<%= t.source === 'bot_wa' ? 'bot' : 'globe' %>"/></svg>
-                <%= t.source === 'bot_wa' ? 'WhatsApp' : 'Web' %>
-              </span>
-            </td>
-            <td><%= t.created_by %></td>
-          </tr>
-        <% }) %>
-      </tbody>
-    </table>
+<!-- Kartu Ringkas Export Excel -->
+<div class="glass-card" style="padding: 18px 22px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
+  <div>
+    <div style="font-size: 0.96rem; font-weight: 700; color: #fff;">
+      Total Transaksi Tercatat: <span style="color: #c4b5fd;"><%= typeof transactionCount !== 'undefined' ? transactionCount : 0 %> transaksi</span>
+    </div>
+    <p style="font-size: 0.82rem; color: var(--text-muted); margin-top: 4px;">
+      File Excel berisi 2 sheet: <strong>Mutasi Kas</strong> (termasuk total pemasukan, pengeluaran &amp; saldo) dan <strong>Status Iuran <%= selectedMonthName %> <%= selectedYear %></strong>.
+    </p>
+  </div>
+  <button type="button" onclick="openModal('modalExportKasExcel')" class="btn btn-success" style="display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; white-space: nowrap;">
+    <svg class="ic"><use href="#ic-file-text"/></svg> Download Excel (.xlsx)
+  </button>
+</div>
+
+<!-- Modal Filter Export Excel Kas -->
+<div class="modal-overlay" id="modalExportKasExcel">
+  <div class="modal-content" style="max-width: 460px;">
+    <div class="card-header">
+      <h3 class="card-title"><svg class="ic"><use href="#ic-file-text"/></svg> Export Laporan Kas (Excel)</h3>
+      <button type="button" onclick="closeModal('modalExportKasExcel')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
+    <form action="/kas/export-excel" method="GET" onsubmit="setTimeout(() => closeModal('modalExportKasExcel'), 400)">
+      <div class="form-group">
+        <label for="exportScope">Cakupan Data</label>
+        <select id="exportScope" name="scope" onchange="onExportScopeChange()">
+          <option value="all">Semua Transaksi (Seluruh Riwayat)</option>
+          <option value="month">Bulan Tertentu</option>
+        </select>
+      </div>
+
+      <div id="exportMonthFields" style="display: none; grid-template-columns: 2fr 1fr; gap: 12px;">
+        <div class="form-group">
+          <label for="exportMonth">Bulan</label>
+          <select id="exportMonth" name="month">
+            <%
+              const monthNamesIndo = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+              for (let mIdx = 1; mIdx <= 12; mIdx++) {
+            %>
+              <option value="<%= mIdx %>" <%= Number(selectedMonth) === mIdx ? 'selected' : '' %>><%= monthNamesIndo[mIdx] %></option>
+            <% } %>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="exportYear">Tahun</label>
+          <input type="number" id="exportYear" name="year" value="<%= selectedYear %>" min="2020" max="2100">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="exportType">Tipe Transaksi</label>
+        <select id="exportType" name="type">
+          <option value="all">Semua (Pemasukan &amp; Pengeluaran)</option>
+          <option value="masuk">Hanya Pemasukan</option>
+          <option value="keluar">Hanya Pengeluaran</option>
+        </select>
+      </div>
+
+      <p style="font-size: 0.78rem; color: var(--text-dim); margin-top: 4px;">
+        File dibuat langsung saat diunduh (tidak menumpuk di penyimpanan server). Sheet 2 selalu memuat Status Iuran bulan terpilih.
+      </p>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" onclick="closeModal('modalExportKasExcel')" class="btn btn-secondary">Batal</button>
+        <button type="submit" class="btn btn-success"><svg class="ic"><use href="#ic-arrow-down"/></svg> Unduh Excel</button>
+      </div>
+    </form>
   </div>
 </div>
+
+<script>
+  function onExportScopeChange() {
+    const scope = document.getElementById('exportScope').value;
+    document.getElementById('exportMonthFields').style.display = scope === 'month' ? 'grid' : 'none';
+  }
+</script>
 
 <!-- Modal Aksi Cepat Tambah / Kurang Iuran Mahasiswa -->
 <div class="modal-overlay" id="modalQuickKasAction">

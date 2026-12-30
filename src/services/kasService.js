@@ -36,6 +36,43 @@ export async function getRecentTransactions(limit = 10) {
   return rows;
 }
 
+export async function getTransactionCount() {
+  const [row] = await query('SELECT COUNT(*) AS cnt FROM kas_transactions');
+  return Number(row?.cnt || 0);
+}
+
+export async function getTransactionsForExport({ month = null, year = null, type = 'all' } = {}) {
+  const where = [];
+  const params = [];
+
+  if (month && year) {
+    where.push('MONTH(t.created_at) = ? AND YEAR(t.created_at) = ?');
+    params.push(parseInt(month, 10), parseInt(year, 10));
+  }
+
+  if (type === 'masuk' || type === 'keluar') {
+    where.push('t.type = ?');
+    params.push(type);
+  }
+
+  const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  return await query(`
+    SELECT 
+      t.id,
+      t.type,
+      t.amount,
+      t.description,
+      t.source,
+      t.created_by,
+      t.created_at,
+      m.name AS member_name
+    FROM kas_transactions t
+    LEFT JOIN members m ON t.member_id = m.id
+    ${whereSql}
+    ORDER BY t.created_at ASC, t.id ASC
+  `, params);
+}
+
 export async function getRecentExpenses(limit = 5) {
   const rows = await query(`
     SELECT id, amount, description, created_at
@@ -946,6 +983,8 @@ export async function correctMemberIuran({ member_id, new_amount, month = null, 
 export default {
   getSaldoSummary,
   getRecentTransactions,
+  getTransactionCount,
+  getTransactionsForExport,
   getRecentExpenses,
   getLastExpense,
   addTransaction,
