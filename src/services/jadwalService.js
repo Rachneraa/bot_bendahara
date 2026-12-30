@@ -168,7 +168,49 @@ export function calculateNextMeetingDate(dayOfWeek, endTimeStr, now = new Date()
 }
 
 /**
- * Membersihkan otomatis catatan tugas 1x dan status perkuliahan khusus (batal/online/pindah)
+ * Normalisasi jam "HH:mm" atau "HH.mm" menjadi "HH:mm:ss".
+ */
+function normalizeDbTime(timeStr) {
+  if (!timeStr) return null;
+  const clean = String(timeStr).trim().replace('.', ':');
+  const m = clean.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return null;
+  const hh = String(Math.min(23, Math.max(0, parseInt(m[1], 10)))).padStart(2, '0');
+  const mm = String(Math.min(59, Math.max(0, parseInt(m[2], 10)))).padStart(2, '0');
+  const ss = m[3] ? String(Math.min(59, Math.max(0, parseInt(m[3], 10)))).padStart(2, '0') : '00';
+  return `${hh}:${mm}:${ss}`;
+}
+
+function parseTimeToMinutes(timeStr) {
+  if (!timeStr) return null;
+  const parts = String(timeStr).trim().replace('.', ':').split(':').map(Number);
+  if (parts.length < 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return null;
+  return parts[0] * 60 + parts[1];
+}
+
+/**
+ * Menghapus log pengingat H-3 hari ini jika jam mulai baru masih > 180 menit dari sekarang,
+ * sehingga pengingat H-3 untuk jam baru akan terkirim ulang.
+ */
+async function resetH3ReminderIfNeeded(scheduleId, targetDate, newStartTime, now = new Date()) {
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const todayDateStr = `${yyyy}-${mm}-${dd}`;
+  if (targetDate !== todayDateStr) return;
+
+  const startMinutes = parseTimeToMinutes(newStartTime);
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  if (startMinutes !== null && (startMinutes - currentMinutes) > 180) {
+    await query(`
+      DELETE FROM reminder_logs 
+      WHERE schedule_id = ? AND reminder_type = '3_hours' AND reminder_date = ?
+    `, [scheduleId, todayDateStr]);
+  }
+}
+
+/**
+ * Membersihkan otomatis catatan tugas 1x dan status perkuliahan khusus (batal/online/ganti_jam/pindah)
  * setelah jam selesai perkuliahan lewat.
  */
 export async function cleanExpiredOverrides() {
@@ -181,21 +223,22 @@ export async function cleanExpiredOverrides() {
         AND TIMESTAMP(CONCAT(DATE_FORMAT(temp_note_date, '%Y-%m-%d'), ' ', end_time)) <= NOW()
     `);
 
-    // 2. Bersihkan status override 'batal' dan 'online' yang sudah lewat
-    await query(`
-      UPDATE schedules 
-      SET status_override = 'normal', status_note = NULL, override_date = NULL 
-      WHERE status_override IN ('batal', 'online') 
-        AND override_date IS NOT NULL 
-        AND TIMESTAMP(CONCAT(DATE_FORMAT(override_date, '%Y-%m-%d'), ' ', end_time)) <= NOW()
-    `);
-
-    // 3. Bersihkan status override 'pindah' setelah jam selesai kuliah pengganti lewat
+    // 2. Bersihkan status override 'batal' yang sudah lewat
     await query(`
       UPDATE schedules 
       SET status_override = 'normal', status_note = NULL, override_date = NULL,
           override_day = NULL, override_start_time = NULL, override_end_time = NULL, override_location = NULL
-      WHERE status_override = 'pindah' 
+      WHERE status_override = 'batal' 
+        AND override_date IS NOT NULL 
+        AND TIMESTAMP(CONCAT(DATE_FORMAT(override_date, '%Y-%m-%d'), ' ', end_time)) <= NOW()
+    `);
+
+    // 3. Bersihkan status override 'online', 'ganti_jam', dan 'pindah' setelah jam selesai efektif lewat
+    await query(`
+      UPDATE schedules 
+      SET status_override = 'normal', status_note = NULL, override_date = NULL,
+          override_day = NULL, override_start_time = NULL, override_end_time = NULL, override_location = NULL
+      WHERE status_override IN ('online', 'ganti_jam', 'pindah') 
         AND override_date IS NOT NULL 
         AND TIMESTAMP(CONCAT(DATE_FORMAT(override_date, '%Y-%m-%d'), ' ', COALESCE(override_end_time, end_time))) <= NOW()
     `);
@@ -235,7 +278,8 @@ export async function getTodaySchedules(customDay = null) {
       )
     ORDER BY 
       CASE 
-        WHEN status_override = 'pindah' AND override_day = ? THEN override_start_time 
+        WHEN status_override = 'pindah' AND override_day = ? AND override_start_time IS NOT NULL THEN override_start_time
+        WHEN status_override IN ('ganti_jam', 'online') AND override_start_time IS NOT NULL THEN override_start_time
         ELSE start_time 
       END ASC
   `, [day, day, day]);
@@ -365,9 +409,11 @@ export async function getPendingReminders(now = new Date()) {
       continue;
     }
 
-    const effectiveStartTime = (s.status_override === 'pindah' && s.override_day === day && s.override_start_time)
-      ? s.override_start_time
-      : s.start_time;
+    const hasOverrideTime =
+      (s.status_override === 'pindah' && s.override_day === day && s.override_start_time) ||
+      (s.status_override === 'ganti_jam' && s.override_start_time) ||
+      (s.status_override === 'online' && s.override_start_time);
+    const effectiveStartTime = hasOverrideTime ? s.override_start_time : s.start_time;
 
     const [startH, startM] = effectiveStartTime.split(':').map(Number);
     const startMinutes = startH * 60 + startM;
@@ -508,22 +554,106 @@ export async function setClassCancelled(id, reason = '', overrideDate = null) {
 }
 
 /**
- * Mengalihkan kelas menjadi KULIAH ONLINE (DARING) untuk 1x pertemuan terdekat
+ * Mengalihkan kelas menjadi KULIAH ONLINE (DARING) untuk 1x pertemuan terdekat.
+ * Mendukung perubahan jam opsional (timeOverride: { startTime, endTime }).
  */
-export async function setClassOnline(id, linkInfo = '', overrideDate = null) {
+export async function setClassOnline(id, linkInfo = '', overrideDate = null, timeOverride = {}) {
   const schedule = await getScheduleById(id);
   if (!schedule) throw new Error('Jadwal perkuliahan tidak ditemukan');
 
-  const targetDate = overrideDate || calculateNextMeetingDate(schedule.day_of_week, schedule.end_time);
+  const { startTime = null, endTime = null } = timeOverride || {};
+  const hasNewTime = Boolean(startTime || endTime);
+  let cleanStart = null;
+  let cleanEnd = null;
+
+  if (hasNewTime) {
+    cleanStart = normalizeDbTime(startTime);
+    cleanEnd = normalizeDbTime(endTime);
+    if (!cleanStart || !cleanEnd) {
+      throw new Error('Jam mulai dan jam selesai baru wajib diisi dengan format yang valid (HH:mm).');
+    }
+    const startMin = parseTimeToMinutes(cleanStart);
+    const endMin = parseTimeToMinutes(cleanEnd);
+    if (endMin <= startMin) {
+      throw new Error('Jam selesai baru harus lebih besar dari jam mulai baru.');
+    }
+  }
+
+  const effectiveEnd = cleanEnd || schedule.end_time;
+  const targetDate = overrideDate || calculateNextMeetingDate(schedule.day_of_week, effectiveEnd);
   const cleanLink = linkInfo ? linkInfo.trim() : 'Via Zoom / Google Meet (link menyusul)';
 
   await query(`
     UPDATE schedules 
-    SET status_override = 'online', status_note = ?, override_date = ? 
+    SET status_override = 'online',
+        status_note = ?,
+        override_date = ?,
+        override_day = NULL,
+        override_start_time = ?,
+        override_end_time = ?,
+        override_location = NULL
     WHERE id = ?
-  `, [cleanLink, targetDate, id]);
+  `, [cleanLink, targetDate, cleanStart, cleanEnd, id]);
 
-  return { ...schedule, status_override: 'online', status_note: cleanLink, override_date: targetDate };
+  if (cleanStart) {
+    await resetH3ReminderIfNeeded(id, targetDate, cleanStart);
+  }
+
+  return {
+    ...schedule,
+    status_override: 'online',
+    status_note: cleanLink,
+    override_date: targetDate,
+    override_day: null,
+    override_start_time: cleanStart,
+    override_end_time: cleanEnd,
+    override_location: null
+  };
+}
+
+/**
+ * Mengganti jam kuliah untuk 1x pertemuan terdekat (hari & ruang tetap reguler).
+ */
+export async function setClassTimeChanged(id, { startTime, endTime, reason = '', overrideDate = null }) {
+  const schedule = await getScheduleById(id);
+  if (!schedule) throw new Error('Jadwal perkuliahan tidak ditemukan');
+
+  const cleanStart = normalizeDbTime(startTime);
+  const cleanEnd = normalizeDbTime(endTime);
+  if (!cleanStart || !cleanEnd) {
+    throw new Error('Jam mulai dan jam selesai baru wajib diisi dengan format yang valid (HH:mm).');
+  }
+  if (parseTimeToMinutes(cleanEnd) <= parseTimeToMinutes(cleanStart)) {
+    throw new Error('Jam selesai baru harus lebih besar dari jam mulai baru.');
+  }
+
+  const targetDate = overrideDate || calculateNextMeetingDate(schedule.day_of_week, cleanEnd);
+  const cleanReason = reason ? reason.trim() : '';
+
+  await query(`
+    UPDATE schedules 
+    SET status_override = 'ganti_jam',
+        status_note = ?,
+        override_date = ?,
+        override_day = NULL,
+        override_start_time = ?,
+        override_end_time = ?,
+        override_location = NULL
+    WHERE id = ?
+  `, [cleanReason || null, targetDate, cleanStart, cleanEnd, id]);
+
+  await resetH3ReminderIfNeeded(id, targetDate, cleanStart);
+
+  return {
+    ...schedule,
+    status_override: 'ganti_jam',
+    status_note: cleanReason || null,
+    override_date: targetDate,
+    override_day: null,
+    override_start_time: cleanStart,
+    override_end_time: cleanEnd,
+    override_location: null
+  };
 }
 
 /**
@@ -534,11 +664,11 @@ export async function setClassRescheduled(id, { newDay, startTime, endTime, newL
   if (!schedule) throw new Error('Jadwal perkuliahan tidak ditemukan');
 
   const cleanDay = newDay.toLowerCase().trim();
-  const cleanStart = startTime.length === 5 ? `${startTime}:00` : startTime;
-  const cleanEnd = endTime.length === 5 ? `${endTime}:00` : endTime;
+  const cleanStart = normalizeDbTime(startTime) || (startTime.length === 5 ? `${startTime}:00` : startTime);
+  const cleanEnd = normalizeDbTime(endTime) || (endTime.length === 5 ? `${endTime}:00` : endTime);
   const cleanLoc = newLocation ? newLocation.trim() : (schedule.note || 'Sesuai info');
   const targetDate = overrideDate || calculateNextMeetingDate(cleanDay, cleanEnd);
-  const noteText = `Pindah ke ${cleanDay.toUpperCase()} (${startTime} - ${endTime} WIB) di ${cleanLoc}`;
+  const noteText = `Pindah ke ${cleanDay.toUpperCase()} (${formatTime(cleanStart)} - ${formatTime(cleanEnd)} WIB) di ${cleanLoc}`;
 
   await query(`
     UPDATE schedules 
@@ -551,6 +681,8 @@ export async function setClassRescheduled(id, { newDay, startTime, endTime, newL
         override_location = ?
     WHERE id = ?
   `, [noteText, targetDate, cleanDay, cleanStart, cleanEnd, cleanLoc, id]);
+
+  await resetH3ReminderIfNeeded(id, targetDate, cleanStart);
 
   return {
     ...schedule,
@@ -763,6 +895,7 @@ export default {
   findScheduleByQuery,
   setClassCancelled,
   setClassOnline,
+  setClassTimeChanged,
   setClassRescheduled,
   resetClassStatus,
   getExamSchedules,

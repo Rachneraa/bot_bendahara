@@ -260,7 +260,7 @@
             <td><span class="badge" style="background: rgba(168, 85, 247, 0.15); color: #c084fc;">Status 1x</span></td>
             <td><code>!bot kuliah</code></td>
             <td><code>!bot kuliah</code></td>
-            <td>Melihat seluruh status khusus perkuliahan terdekat yang aktif (batal, online, atau pindah jadwal).</td>
+            <td>Melihat seluruh status khusus perkuliahan terdekat yang aktif (batal, online, ganti jam, atau pindah jadwal).</td>
           </tr>
           <tr>
             <td><span class="badge" style="background: rgba(168, 85, 247, 0.15); color: #c084fc;">Status 1x</span></td>
@@ -273,6 +273,12 @@
             <td><code>!bot kuliah online &lt;matkul&gt; &lt;link/info&gt;</code><br><small style="color: #60a5fa; font-weight: 600;"><svg class="ic"><use href="#ic-monitor"/></svg> Kuliah Online</small></td>
             <td><code>!bot kuliah online kalkulus https://zoom.us/j/123456</code><br><code>!bot kuliah online logika komputasi | via GMeet link menyusul</code></td>
             <td>Mengalihkan perkuliahan menjadi <strong>Online / Daring</strong> untuk 1x pertemuan terdekat. Bot mengirimkan broadcast ke grup dan memperbarui link pada pengingat otomatis H-3 Jam & rangkuman 00:00. Kembali normal setelah kelas usai.</td>
+          </tr>
+          <tr>
+            <td><span class="badge" style="background: rgba(245, 158, 11, 0.15); color: #fbbf24;">Status 1x</span></td>
+            <td><code>!bot kuliah gantijam &lt;matkul&gt; &lt;jam&gt; [alasan]</code><br><small style="color: #fbbf24; font-weight: 600;"><svg class="ic"><use href="#ic-clock"/></svg> Ganti Jam</small></td>
+            <td><code>!bot gantijam kalkulus 10:00-12:00</code><br><code>!bot kuliah gantijam kalkulus 10:00 dosen rapat</code></td>
+            <td>Mengubah jam kuliah untuk 1x pertemuan terdekat (hari &amp; ruang tetap reguler). Jika hanya menulis 1 jam mulai, jam selesai otomatis mengikuti durasi asli mata kuliah. Pengingat H-3 Jam &amp; H-0 disesuaikan otomatis.</td>
           </tr>
           <tr>
             <td><span class="badge" style="background: rgba(168, 85, 247, 0.15); color: #c084fc;">Status 1x</span></td>

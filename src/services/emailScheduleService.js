@@ -193,14 +193,35 @@ export function buildScheduleChangeGroupMessage({ action, schedules, parsed, met
   }
 
   if (action === 'online') {
+    const first = schedules[0];
+    const timeLine = (parsed.start_time && parsed.end_time && first)
+      ? `🕧 Jam: ~${formatTime(first.start_time)}-${formatTime(first.end_time)}~ → *${parsed.start_time} s.d ${parsed.end_time} WIB*\n`
+      : '';
     return (
       `📢 *INFO PERUBAHAN JADWAL KULIAH (DARING / ONLINE)*\n\n` +
       `Berdasarkan email dosen *${dosen}*:\n` +
       `• ${names}\n` +
       `📅 Tanggal: *${parsed.target_date}*\n` +
+      timeLine +
       `💻 Status: *KULIAH ONLINE (DARING)*\n` +
       `🔗 Info/Waktu: ${parsed.online_info || 'Dilaksanakan secara online'}\n\n` +
       `_Jadwal harian dan pengingat otomatis telah disesuaikan._`
+    );
+  }
+
+  if (action === 'ganti_jam') {
+    const first = schedules[0];
+    const oldTime = first ? `~${formatTime(first.start_time)}-${formatTime(first.end_time)}~ → ` : '';
+    const reasonLine = parsed.reason ? `📝 Keterangan: ${parsed.reason}\n` : '';
+    return (
+      `📢 *INFO PERUBAHAN JADWAL KULIAH (GANTI JAM)*\n\n` +
+      `Berdasarkan email dosen *${dosen}*:\n` +
+      `• ${names}\n` +
+      `📅 Tanggal: *${parsed.target_date}*\n` +
+      `🕧 Jam: ${oldTime}*${parsed.start_time || '-'} s.d ${parsed.end_time || '-'} WIB*\n` +
+      `📍 Lokasi: ${first?.note || 'Sesuai jadwal'}\n` +
+      reasonLine +
+      `\n_Jadwal harian dan pengingat otomatis telah disesuaikan._`
     );
   }
 
@@ -323,7 +344,7 @@ export async function analyzeEmailScheduleChange(msgSvc = messageService, {
   }));
 
   const systemPrompt = `Kamu adalah parser presisi untuk mendeteksi pengumuman perubahan jadwal kuliah dari email dosen UNIKOM.
-Tugasmu: analisis apakah email benar-benar menyatakan kelas dibatalkan/ditiadakan ("batal"), dialihkan menjadi kuliah daring/online ("online"), atau dipindah hari/jam/ruangnya ("pindah").
+Tugasmu: analisis apakah email benar-benar menyatakan kelas dibatalkan/ditiadakan ("batal"), dialihkan menjadi kuliah daring/online ("online"), hanya digeser jamnya pada hari & ruang yang sama ("ganti_jam"), atau dipindah hari/ruangnya ("pindah").
 Jika email hanya pengumuman umum (misal materi, salam, tugas biasa, workshop, presensi, atau tidak mengubah pelaksanaan kelas), WAJIB kembalikan action "none".
 
 Aturan penting:
@@ -338,15 +359,17 @@ Aturan penting:
    - Contoh: jika email dikirim Senin 21 Des dan menyebut "minggu ini ditiadakan", target_date adalah tanggal hari kuliah tersebut pada minggu itu (misal Selasa 22 Des = 2026-12-22).
    - Contoh: jika email dikirim Selasa 22 Des dan menyebut "besok dilaksanakan online", target_date adalah 2026-12-23.
    - Jika email menyebut "hari ini", target_date = email_sent_date.
-4. Jika action = "pindah" (termasuk pergeseran jam mulai seperti "dimulai pukul 12.00 WIB" pada hari yang sama):
-   - Selalu isi "new_day" dengan nama hari target (misal "rabu").
+4. Pemilihan aksi perubahan waktu/lokasi:
+   - Jika hari & ruang sama dan HANYA jam berubah (misal "dimulai pukul 12.00 WIB" atau "digeser ke 10:00-11:40") → action = "ganti_jam", isi "start_time", "end_time", dan "reason" (opsional).
+   - Jika kelas dialihkan online sekaligus jam berubah → action = "online", isi "online_info" serta "start_time" & "end_time". Jika jam tidak berubah, kosongkan "start_time" & "end_time" ("").
+   - Jika hari berbeda ATAU ruang/lokasi berubah → action = "pindah", selalu isi "new_day", "start_time", "end_time", dan "new_location".
    - Jika dosen hanya menyebut jam mulai baru tanpa jam selesai, hitung "end_time" = jam mulai baru + durasi asli matkul tersebut di "schedules" (jangan isi end_time sama dengan start_time!).
 5. Jawab HANYA dengan satu objek JSON valid tanpa teks tambahan:
 {
-  "action": "none" | "batal" | "online" | "pindah",
+  "action": "none" | "batal" | "online" | "ganti_jam" | "pindah",
   "schedule_ids": [number],
   "target_date": "YYYY-MM-DD",
-  "reason": "alasan singkat jika batal",
+  "reason": "alasan singkat jika batal atau ganti_jam",
   "online_info": "jam baru atau info link jika online",
   "new_day": "senin|selasa|rabu|kamis|jumat|sabtu|minggu",
   "start_time": "HH:mm",
@@ -376,7 +399,7 @@ Aturan penting:
   });
 
   const parsed = parseJsonFromAi(rawReply);
-  const action = ['batal', 'online', 'pindah'].includes(String(parsed.action || '').toLowerCase())
+  const action = ['batal', 'online', 'ganti_jam', 'pindah'].includes(String(parsed.action || '').toLowerCase())
     ? String(parsed.action).toLowerCase()
     : 'none';
 
@@ -390,16 +413,29 @@ Aturan penting:
     : '';
   const confidence = Number(parsed.confidence ?? 0);
 
-  if (action === 'pindah' && matchedSchedules.length > 0) {
+  if (matchedSchedules.length > 0) {
     const first = matchedSchedules[0];
-    if (!parsed.new_day) {
-      parsed.new_day = getDayNameFromYmd(targetDate) || first.day_of_week;
-    }
-    const { cleanStart, cleanEnd } = resolveRescheduleTimes(first, parsed);
-    parsed.start_time = formatTime(cleanStart);
-    parsed.end_time = formatTime(cleanEnd);
-    if (!parsed.new_location) {
-      parsed.new_location = first.note || 'Sesuai info';
+    if (action === 'pindah') {
+      if (!parsed.new_day) {
+        parsed.new_day = getDayNameFromYmd(targetDate) || first.day_of_week;
+      }
+      const { cleanStart, cleanEnd } = resolveRescheduleTimes(first, parsed);
+      parsed.start_time = formatTime(cleanStart);
+      parsed.end_time = formatTime(cleanEnd);
+      if (!parsed.new_location) {
+        parsed.new_location = first.note || 'Sesuai info';
+      }
+    } else if (action === 'ganti_jam') {
+      const { cleanStart, cleanEnd } = resolveRescheduleTimes(first, parsed);
+      parsed.start_time = formatTime(cleanStart);
+      parsed.end_time = formatTime(cleanEnd);
+    } else if (action === 'online' && parsed.start_time && String(parsed.start_time).trim() !== '') {
+      const { cleanStart, cleanEnd } = resolveRescheduleTimes(first, parsed);
+      parsed.start_time = formatTime(cleanStart);
+      parsed.end_time = formatTime(cleanEnd);
+    } else if (action === 'online') {
+      parsed.start_time = '';
+      parsed.end_time = '';
     }
   }
 
@@ -465,6 +501,18 @@ export async function simulateEmailScheduleChange(msgSvc = messageService, input
         s.status_override = 'online';
         s.status_note = parsed.online_info || 'Via online (sesuai email dosen)';
         s.override_date = parsed.target_date;
+        if (parsed.start_time && String(parsed.start_time).trim() !== '') {
+          const { cleanStart, cleanEnd } = resolveRescheduleTimes(s, parsed);
+          s.override_start_time = cleanStart;
+          s.override_end_time = cleanEnd;
+        }
+      } else if (parsed.action === 'ganti_jam') {
+        const { cleanStart, cleanEnd } = resolveRescheduleTimes(s, parsed);
+        s.status_override = 'ganti_jam';
+        s.override_start_time = cleanStart;
+        s.override_end_time = cleanEnd;
+        s.status_note = parsed.reason || null;
+        s.override_date = parsed.target_date;
       } else if (parsed.action === 'pindah') {
         const cleanDay = String(parsed.new_day || getDayNameFromYmd(parsed.target_date) || s.day_of_week).toLowerCase().trim();
         const { cleanStart, cleanEnd } = resolveRescheduleTimes(s, parsed);
@@ -488,8 +536,10 @@ export async function simulateEmailScheduleChange(msgSvc = messageService, input
   const pickDaySchedules = (list, day) => list
     .filter(s => (s.day_of_week === day && s.status_override !== 'pindah') || (s.status_override === 'pindah' && s.override_day === day))
     .sort((a, b) => {
-      const ta = (a.status_override === 'pindah' && a.override_day === day ? a.override_start_time : a.start_time) || '';
-      const tb = (b.status_override === 'pindah' && b.override_day === day ? b.override_start_time : b.start_time) || '';
+      const aUseOverride = (a.status_override === 'pindah' && a.override_day === day) || ((a.status_override === 'ganti_jam' || a.status_override === 'online') && a.override_start_time);
+      const bUseOverride = (b.status_override === 'pindah' && b.override_day === day) || ((b.status_override === 'ganti_jam' || b.status_override === 'online') && b.override_start_time);
+      const ta = (aUseOverride ? a.override_start_time : a.start_time) || '';
+      const tb = (bUseOverride ? b.override_start_time : b.start_time) || '';
       return ta.localeCompare(tb);
     });
 
@@ -552,7 +602,29 @@ export async function applyEmailScheduleChange(analysis) {
       const res = await jadwalService.setClassCancelled(s.id, parsed.reason || 'Dosen berhalangan hadir', parsed.target_date || null);
       updated.push(res);
     } else if (parsed.action === 'online') {
-      const res = await jadwalService.setClassOnline(s.id, parsed.online_info || 'Dilaksanakan online sesuai email dosen', parsed.target_date || null);
+      let timeOverride = {};
+      if (parsed.start_time && String(parsed.start_time).trim() !== '') {
+        const { cleanStart, cleanEnd } = resolveRescheduleTimes(s, parsed);
+        timeOverride = {
+          startTime: formatTime(cleanStart),
+          endTime: formatTime(cleanEnd)
+        };
+      }
+      const res = await jadwalService.setClassOnline(
+        s.id,
+        parsed.online_info || 'Dilaksanakan online sesuai email dosen',
+        parsed.target_date || null,
+        timeOverride
+      );
+      updated.push(res);
+    } else if (parsed.action === 'ganti_jam') {
+      const { cleanStart, cleanEnd } = resolveRescheduleTimes(s, parsed);
+      const res = await jadwalService.setClassTimeChanged(s.id, {
+        startTime: formatTime(cleanStart),
+        endTime: formatTime(cleanEnd),
+        reason: parsed.reason || '',
+        overrideDate: parsed.target_date || null
+      });
       updated.push(res);
     } else if (parsed.action === 'pindah') {
       const cleanDay = String(parsed.new_day || getDayNameFromYmd(parsed.target_date) || s.day_of_week).toLowerCase().trim();

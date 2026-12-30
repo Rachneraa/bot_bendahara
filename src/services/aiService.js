@@ -301,9 +301,13 @@ export async function buildClassSystemContext({
 
   const examPeriod = jadwalService.getExamPeriod(now);
 
-  const todayLines = (todaySchedules || []).map(s =>
-    `- ${s.course_name} (${formatter.formatTime(s.start_time)}-${formatter.formatTime(s.end_time)}) | Dosen: ${s.lecturer} | Ruang/Note: ${s.note || '-'} | Status: ${s.status_override || 'normal'}${s.temp_note ? ` | Tugas 1x: ${s.temp_note}` : ''}`
-  ).join('\n') || '- Tidak ada kuliah hari ini.';
+  const todayLines = (todaySchedules || []).map(s => {
+    const hasTimeOverride = (s.status_override === 'ganti_jam' || s.status_override === 'online' || s.status_override === 'pindah') && s.override_start_time && s.override_end_time;
+    const timeLabel = hasTimeOverride
+      ? `${formatter.formatTime(s.override_start_time)}-${formatter.formatTime(s.override_end_time)} (awalnya ${formatter.formatTime(s.start_time)}-${formatter.formatTime(s.end_time)})`
+      : `${formatter.formatTime(s.start_time)}-${formatter.formatTime(s.end_time)}`;
+    return `- ${s.course_name} (${timeLabel}) | Dosen: ${s.lecturer} | Ruang/Note: ${s.note || '-'} | Status: ${s.status_override || 'normal'}${s.status_note ? ` (${s.status_note})` : ''}${s.temp_note ? ` | Tugas 1x: ${s.temp_note}` : ''}`;
+  }).join('\n') || '- Tidak ada kuliah hari ini.';
 
   const weeklyLines = (allSchedules || []).map(s =>
     `- [${(s.day_of_week || '').toUpperCase()}] ${s.course_name} (${formatter.formatTime(s.start_time)}-${formatter.formatTime(s.end_time)}) | Dosen: ${s.lecturer} | ${s.note || '-'}`

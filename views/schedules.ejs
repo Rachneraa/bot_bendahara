@@ -267,7 +267,15 @@
                 </span>
               </td>
               <td style="white-space: nowrap;">
-                <strong><%= formatter.formatTime(s.start_time) %>–<%= formatter.formatTime(s.end_time) %></strong>
+                <% if (s.status_override === 'ganti_jam' && s.override_start_time && s.override_end_time) { %>
+                  <div style="text-decoration: line-through; opacity: 0.55; font-size: 0.8em;"><%= formatter.formatTime(s.start_time) %>–<%= formatter.formatTime(s.end_time) %></div>
+                  <strong style="color: #fbbf24;">→ <%= formatter.formatTime(s.override_start_time) %>–<%= formatter.formatTime(s.override_end_time) %></strong>
+                <% } else if (s.status_override === 'online' && s.override_start_time && s.override_end_time) { %>
+                  <div style="text-decoration: line-through; opacity: 0.55; font-size: 0.8em;"><%= formatter.formatTime(s.start_time) %>–<%= formatter.formatTime(s.end_time) %></div>
+                  <strong style="color: #93c5fd;">→ <%= formatter.formatTime(s.override_start_time) %>–<%= formatter.formatTime(s.override_end_time) %></strong>
+                <% } else { %>
+                  <strong><%= formatter.formatTime(s.start_time) %>–<%= formatter.formatTime(s.end_time) %></strong>
+                <% } %>
               </td>
               <td>
                 <strong style="color: #fff; font-size: 0.94rem;"><%= s.course_name %></strong>
@@ -289,9 +297,26 @@
                 <% } else if (s.status_override === 'online') { %>
                   <div style="margin-top: 6px; font-size: 0.78rem; background: rgba(59, 130, 246, 0.15); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 6px; padding: 5px 8px; color: #93c5fd;">
                     <div style="font-weight: 700; display: flex; align-items: center; gap: 4px;">
-                      <svg class="ic"><use href="#ic-monitor"/></svg> KULIAH ONLINE:
+                      <svg class="ic"><use href="#ic-monitor"/></svg> KULIAH ONLINE<%= (s.override_start_time && s.override_end_time) ? ' • GANTI JAM' : '' %>:
                     </div>
+                    <% if (s.override_start_time && s.override_end_time) { %>
+                      <div style="color: #dbeafe; margin-top: 2px;">
+                        <span style="text-decoration: line-through; opacity: 0.65;"><%= formatter.formatTime(s.start_time) %>–<%= formatter.formatTime(s.end_time) %></span> → <strong><%= formatter.formatTime(s.override_start_time) %>–<%= formatter.formatTime(s.override_end_time) %> WIB</strong>
+                      </div>
+                    <% } %>
                     <div style="color: #fff; margin-top: 2px; word-break: break-all;"><%= s.status_note %></div>
+                  </div>
+                <% } else if (s.status_override === 'ganti_jam') { %>
+                  <div style="margin-top: 6px; font-size: 0.78rem; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 6px; padding: 5px 8px; color: #fbbf24;">
+                    <div style="font-weight: 700; display: flex; align-items: center; gap: 4px;">
+                      <svg class="ic"><use href="#ic-clock"/></svg> GANTI JAM:
+                    </div>
+                    <div style="color: #fff; margin-top: 2px;">
+                      <span style="text-decoration: line-through; opacity: 0.65;"><%= formatter.formatTime(s.start_time) %>–<%= formatter.formatTime(s.end_time) %></span> → <strong><%= formatter.formatTime(s.override_start_time) %>–<%= formatter.formatTime(s.override_end_time) %> WIB</strong>
+                    </div>
+                    <% if (s.status_note) { %>
+                      <div style="color: #fde68a; margin-top: 2px;"><%= s.status_note %></div>
+                    <% } %>
                   </div>
                 <% } else if (s.status_override === 'pindah') { %>
                   <div style="margin-top: 6px; font-size: 0.78rem; background: rgba(168, 85, 247, 0.15); border: 1px solid rgba(168, 85, 247, 0.35); border-radius: 6px; padding: 5px 8px; color: #d8b4fe;">
@@ -329,13 +354,15 @@
                     data-status="<%= s.status_override || 'normal' %>"
                     data-note="<%= s.status_note || '' %>"
                     data-day="<%= s.override_day || '' %>"
+                    data-origstart="<%= s.start_time ? s.start_time.slice(0, 5) : '' %>"
+                    data-origend="<%= s.end_time ? s.end_time.slice(0, 5) : '' %>"
                     data-start="<%= s.override_start_time ? s.override_start_time.slice(0, 5) : '' %>"
                     data-end="<%= s.override_end_time ? s.override_end_time.slice(0, 5) : '' %>"
                     data-loc="<%= s.override_location || '' %>"
                     onclick="openStatusModal(this)"
                     class="btn btn-secondary btn-sm"
                     style="background: rgba(168, 85, 247, 0.2); border-color: rgba(168, 85, 247, 0.4); color: #c084fc; white-space: nowrap;"
-                    title="Atur Status Pertemuan (Batal / Online / Pindah)"
+                    title="Atur Status Pertemuan (Batal / Online / Ganti Jam / Pindah)"
                   >
                     <svg class="ic"><use href="#ic-graduation"/></svg> Status 1x
                   </button>
@@ -625,7 +652,7 @@
       <h3 class="card-title"><svg class="ic"><use href="#ic-graduation"/></svg> Atur Status Perkuliahan (1x Pakai)</h3>
       <button type="button" onclick="closeModal('modalClassStatus')" class="modal-close-btn" aria-label="Tutup"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
-    <form id="formClassStatus" method="POST">
+    <form id="formClassStatus" method="POST" onsubmit="return validateClassStatusForm()">
       <input type="hidden" name="return_to" value="<%= subPath %>">
       <div style="margin-bottom: 16px; padding: 12px 14px; background: rgba(168, 85, 247, 0.12); border-left: 3px solid #a855f7; border-radius: 6px; font-size: 0.85rem; color: #e9d5ff;">
         <div>Mata Kuliah: <strong id="statusCourseName" style="color: #fff; font-size: 0.95rem;"></strong></div>
@@ -640,6 +667,7 @@
           <option value="normal">Normal / Reguler (Sesuai Jadwal)</option>
           <option value="batal">Dibatalkan / Kelas Kosong</option>
           <option value="online">Kuliah Online (Daring / Zoom / GMeet)</option>
+          <option value="ganti_jam">Ganti Jam (1x Pakai)</option>
           <option value="pindah">Pindah Jadwal (Kuliah Pengganti)</option>
         </select>
       </div>
@@ -653,8 +681,43 @@
 
       <div id="sectionOnline" style="display: none;">
         <div class="form-group">
-          <label for="inputStatusLink">Link / Info Kuliah Online</label>
-          <input type="text" id="inputStatusLink" name="status_link" placeholder="Contoh: https://zoom.us/j/...">
+          <label for="inputStatusLink">Link / Info Kuliah Online (Opsional)</label>
+          <input type="text" id="inputStatusLink" name="status_link" placeholder="Contoh: https://zoom.us/j/... (kosongkan jika menyusul)">
+        </div>
+        <div class="form-group" style="background: rgba(59, 130, 246, 0.08); padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(59, 130, 246, 0.25);">
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 0;">
+            <input type="checkbox" id="toggleOnlineTime" name="online_change_time" value="on" onchange="onOnlineTimeToggle()" style="cursor: pointer; width: 16px; height: 16px;">
+            <span style="font-size: 0.85rem; color: #dbeafe;">Ubah jam juga?</span>
+          </label>
+        </div>
+        <div id="sectionOnlineTime" style="display: none;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+            <div class="form-group">
+              <label for="inputOnlineStartTime">Jam Mulai Baru</label>
+              <input type="time" id="inputOnlineStartTime" name="online_start_time">
+            </div>
+            <div class="form-group">
+              <label for="inputOnlineEndTime">Jam Selesai Baru</label>
+              <input type="time" id="inputOnlineEndTime" name="online_end_time">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="sectionGantiJam" style="display: none;">
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+          <div class="form-group">
+            <label for="inputGantiStartTime">Jam Mulai Baru</label>
+            <input type="time" id="inputGantiStartTime" name="ganti_start_time">
+          </div>
+          <div class="form-group">
+            <label for="inputGantiEndTime">Jam Selesai Baru</label>
+            <input type="time" id="inputGantiEndTime" name="ganti_end_time">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="inputGantiReason">Alasan / Keterangan (Opsional)</label>
+          <input type="text" id="inputGantiReason" name="ganti_reason" placeholder="Contoh: Dimundurkan karena dosen rapat">
         </div>
       </div>
 
@@ -914,16 +977,32 @@
     }
   }
 
+  let currentStatusOrigTimes = { start: '', end: '' };
+
   function openStatusModal(btn) {
     const ds = btn.dataset;
     document.getElementById('formClassStatus').action = '/schedules/status/' + ds.id;
     document.getElementById('statusCourseName').textContent = ds.course;
+
+    currentStatusOrigTimes = {
+      start: ds.origstart || '',
+      end: ds.origend || ''
+    };
 
     const currentStatus = ds.status || 'normal';
     document.getElementById('selectStatusType').value = currentStatus;
 
     document.getElementById('inputStatusReason').value = (currentStatus === 'batal') ? ds.note : '';
     document.getElementById('inputStatusLink').value = (currentStatus === 'online') ? ds.note : '';
+
+    const hasOnlineTime = currentStatus === 'online' && Boolean(ds.start && ds.end);
+    document.getElementById('toggleOnlineTime').checked = hasOnlineTime;
+    document.getElementById('inputOnlineStartTime').value = hasOnlineTime ? ds.start : currentStatusOrigTimes.start;
+    document.getElementById('inputOnlineEndTime').value = hasOnlineTime ? ds.end : currentStatusOrigTimes.end;
+
+    document.getElementById('inputGantiStartTime').value = (currentStatus === 'ganti_jam' && ds.start) ? ds.start : currentStatusOrigTimes.start;
+    document.getElementById('inputGantiEndTime').value = (currentStatus === 'ganti_jam' && ds.end) ? ds.end : currentStatusOrigTimes.end;
+    document.getElementById('inputGantiReason').value = (currentStatus === 'ganti_jam') ? ds.note : '';
 
     if (currentStatus === 'pindah') {
       document.getElementById('selectNewDay').value = ds.day || 'senin';
@@ -941,20 +1020,73 @@
     openModal('modalClassStatus');
   }
 
+  function onOnlineTimeToggle() {
+    const isOnline = document.getElementById('selectStatusType').value === 'online';
+    const checked = document.getElementById('toggleOnlineTime').checked;
+    const secOnlineTime = document.getElementById('sectionOnlineTime');
+    const startInput = document.getElementById('inputOnlineStartTime');
+    const endInput = document.getElementById('inputOnlineEndTime');
+
+    secOnlineTime.style.display = (isOnline && checked) ? 'block' : 'none';
+    startInput.required = (isOnline && checked);
+    endInput.required = (isOnline && checked);
+
+    if (isOnline && checked) {
+      if (!startInput.value) startInput.value = currentStatusOrigTimes.start;
+      if (!endInput.value) endInput.value = currentStatusOrigTimes.end;
+    }
+  }
+
   function onStatusTypeChange() {
     const val = document.getElementById('selectStatusType').value;
     const secBatal = document.getElementById('sectionBatal');
     const secOnline = document.getElementById('sectionOnline');
+    const secGantiJam = document.getElementById('sectionGantiJam');
     const secPindah = document.getElementById('sectionPindah');
 
     secBatal.style.display = (val === 'batal') ? 'block' : 'none';
     secOnline.style.display = (val === 'online') ? 'block' : 'none';
+    secGantiJam.style.display = (val === 'ganti_jam') ? 'block' : 'none';
     secPindah.style.display = (val === 'pindah') ? 'block' : 'none';
 
     document.getElementById('inputStatusReason').required = (val === 'batal');
-    document.getElementById('inputStatusLink').required = (val === 'online');
+    document.getElementById('inputStatusLink').required = false;
+    document.getElementById('inputGantiStartTime').required = (val === 'ganti_jam');
+    document.getElementById('inputGantiEndTime').required = (val === 'ganti_jam');
     document.getElementById('inputNewStartTime').required = (val === 'pindah');
     document.getElementById('inputNewEndTime').required = (val === 'pindah');
+
+    if (val === 'ganti_jam') {
+      const sIn = document.getElementById('inputGantiStartTime');
+      const eIn = document.getElementById('inputGantiEndTime');
+      if (!sIn.value) sIn.value = currentStatusOrigTimes.start;
+      if (!eIn.value) eIn.value = currentStatusOrigTimes.end;
+    }
+
+    onOnlineTimeToggle();
+  }
+
+  function validateClassStatusForm() {
+    const val = document.getElementById('selectStatusType').value;
+    let startVal = '';
+    let endVal = '';
+
+    if (val === 'ganti_jam') {
+      startVal = document.getElementById('inputGantiStartTime').value;
+      endVal = document.getElementById('inputGantiEndTime').value;
+    } else if (val === 'online' && document.getElementById('toggleOnlineTime').checked) {
+      startVal = document.getElementById('inputOnlineStartTime').value;
+      endVal = document.getElementById('inputOnlineEndTime').value;
+    } else if (val === 'pindah') {
+      startVal = document.getElementById('inputNewStartTime').value;
+      endVal = document.getElementById('inputNewEndTime').value;
+    }
+
+    if (startVal && endVal && endVal <= startVal) {
+      alert('Jam selesai baru harus lebih besar dari jam mulai baru.');
+      return false;
+    }
+    return true;
   }
 
   function updateSweatDates(type) {

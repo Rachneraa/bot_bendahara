@@ -852,11 +852,55 @@ export function parsePindahInput(textWithoutCmd) {
   };
 }
 
+function normalizeHm(t) {
+  const m = String(t || '').trim().match(/^(\d{1,2})[:.](\d{2})$/);
+  if (!m) return null;
+  const hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function addDurationHm(startHm, origStart, origEnd) {
+  const toMin = (str) => {
+    const parts = String(str || '').trim().replace('.', ':').split(':').map(Number);
+    if (parts.length < 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return null;
+    return parts[0] * 60 + parts[1];
+  };
+  const sMin = toMin(startHm);
+  if (sMin === null) return null;
+  const oS = toMin(origStart);
+  const oE = toMin(origEnd);
+  const duration = (oS !== null && oE !== null && oE > oS) ? (oE - oS) : 90;
+  const total = Math.min(23 * 60 + 59, sMin + duration);
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+export function parseGantiJamInput(textWithoutCmd) {
+  const raw = String(textWithoutCmd || '').trim();
+  if (!raw) return null;
+
+  const timeMatch = raw.match(/\b(\d{1,2}[:.]\d{2})(?:\s*(?:-|–|—|s\.?d\.?)\s*(\d{1,2}[:.]\d{2}))?\b/i);
+  if (!timeMatch || timeMatch.index === undefined) return null;
+
+  const courseQuery = raw.slice(0, timeMatch.index).trim().replace(/[|,\s]+$/, '');
+  if (!courseQuery) return null;
+
+  const startTime = normalizeHm(timeMatch[1]);
+  const endTime = timeMatch[2] ? normalizeHm(timeMatch[2]) : null;
+  if (!startTime || (timeMatch[2] && !endTime)) return null;
+
+  const reason = raw.slice(timeMatch.index + timeMatch[0].length).trim().replace(/^[|,\s-]+/, '');
+  return { courseQuery, startTime, endTime, reason };
+}
+
 export function formatScheduleCard(s, isTodayView = false) {
   let card = '';
   const isBatal = s.status_override === 'batal';
   const isOnline = s.status_override === 'online';
+  const isGantiJam = s.status_override === 'ganti_jam';
   const isPindah = s.status_override === 'pindah';
+  const hasTimeOverride = Boolean(s.override_start_time && s.override_end_time);
 
   if (isBatal) {
     card += `• ❌ ~📖 *${s.course_name}*~ *(DIBATALKAN / KOSONG)*\n`;
@@ -864,9 +908,22 @@ export function formatScheduleCard(s, isTodayView = false) {
     if (s.status_note) card += `  📝 Alasan: ${s.status_note}\n`;
     card += `  👩‍🏫 ${s.lecturer}\n`;
   } else if (isOnline) {
-    card += `• 💻 📖 *${s.course_name}* *(KULIAH ONLINE)*\n`;
-    card += `  🕧 ${formatter.formatTime(s.start_time)} s.d ${formatter.formatTime(s.end_time)} WIB\n`;
+    card += `• 💻 📖 *${s.course_name}* *(KULIAH ONLINE${hasTimeOverride ? ' • GANTI JAM' : ''})*\n`;
+    if (hasTimeOverride) {
+      card += `  🕧 ~${formatter.formatTime(s.start_time)} s.d ${formatter.formatTime(s.end_time)}~ → *${formatter.formatTime(s.override_start_time)} s.d ${formatter.formatTime(s.override_end_time)} WIB*\n`;
+    } else {
+      card += `  🕧 ${formatter.formatTime(s.start_time)} s.d ${formatter.formatTime(s.end_time)} WIB\n`;
+    }
     card += `  🔗 Link: ${s.status_note || 'Via daring'}\n`;
+    card += `  👩‍🏫 ${s.lecturer}\n`;
+    if (s.temp_note) card += `  📌 *Tugas/Bawaan:* ${s.temp_note}\n`;
+  } else if (isGantiJam) {
+    const effectiveStart = s.override_start_time || s.start_time;
+    const effectiveEnd = s.override_end_time || s.end_time;
+    card += `• ⏰ 📖 *${s.course_name}* *(GANTI JAM)*\n`;
+    card += `  🕧 ~${formatter.formatTime(s.start_time)} s.d ${formatter.formatTime(s.end_time)}~ → *${formatter.formatTime(effectiveStart)} s.d ${formatter.formatTime(effectiveEnd)} WIB*\n`;
+    if (s.note) card += `  📍 ${s.note}\n`;
+    if (s.status_note) card += `  📝 Alasan: ${s.status_note}\n`;
     card += `  👩‍🏫 ${s.lecturer}\n`;
     if (s.temp_note) card += `  📌 *Tugas/Bawaan:* ${s.temp_note}\n`;
   } else if (isPindah) {
@@ -1347,6 +1404,7 @@ export async function handleKuliahCommand(rawText, args, messageInfo, reply, isA
         `*Panduan Pengaturan Status (Khusus Pertemuan Terdekat):*\n` +
         `• Kelas Kosong/Batal: \`!bot kuliah batal <matkul> [alasan]\`\n` +
         `• Kuliah Online: \`!bot kuliah online <matkul> <link/info>\`\n` +
+        `• Ganti Jam: \`!bot kuliah gantijam <matkul> <mulai>-<selesai> [alasan]\` (atau \`!bot gantijam ...\`)\n` +
         `• Pindah Jadwal: \`!bot kuliah pindah <matkul> <hari> <jam> [ruang]\`\n` +
         `• Kembalikan Normal: \`!bot kuliah normal <matkul>\``
       );
@@ -1357,7 +1415,8 @@ export async function handleKuliahCommand(rawText, args, messageInfo, reply, isA
     overrides.forEach((s, idx) => {
       let badge = '';
       if (s.status_override === 'batal') badge = '❌ DIBATALKAN / KOSONG';
-      else if (s.status_override === 'online') badge = '💻 KULIAH ONLINE (DARING)';
+      else if (s.status_override === 'online') badge = (s.override_start_time && s.override_end_time) ? '💻 KULIAH ONLINE (GANTI JAM)' : '💻 KULIAH ONLINE (DARING)';
+      else if (s.status_override === 'ganti_jam') badge = '⏰ GANTI JAM (1x PAKAI)';
       else if (s.status_override === 'pindah') badge = '🔄 PINDAH JADWAL (PENGGANTI)';
 
       out += `${idx + 1}. 📖 *${s.course_name}* (${s.lecturer})\n`;
@@ -1366,6 +1425,12 @@ export async function handleKuliahCommand(rawText, args, messageInfo, reply, isA
       if (s.status_override === 'pindah') {
         out += `   ✨ Jadwal Baru: *${(s.override_day || '').toUpperCase()}* (${formatter.formatTime(s.override_start_time || s.start_time)} - ${formatter.formatTime(s.override_end_time || s.end_time)} WIB)\n`;
         out += `   📍 Lokasi Baru: ${s.override_location || '-'}\n`;
+      } else if (s.status_override === 'ganti_jam') {
+        out += `   ⏰ Jam Baru: ~${formatter.formatTime(s.start_time)} - ${formatter.formatTime(s.end_time)}~ → *${formatter.formatTime(s.override_start_time)} - ${formatter.formatTime(s.override_end_time)} WIB*\n`;
+        if (s.status_note) out += `   📝 Keterangan: ${s.status_note}\n`;
+      } else if (s.status_override === 'online' && s.override_start_time && s.override_end_time) {
+        out += `   ⏰ Jam Baru: ~${formatter.formatTime(s.start_time)} - ${formatter.formatTime(s.end_time)}~ → *${formatter.formatTime(s.override_start_time)} - ${formatter.formatTime(s.override_end_time)} WIB*\n`;
+        out += `   📝 Keterangan: ${s.status_note || '-'}\n`;
       } else {
         out += `   📝 Keterangan: ${s.status_note || '-'}\n`;
       }
@@ -1503,6 +1568,61 @@ export async function handleKuliahCommand(rawText, args, messageInfo, reply, isA
     return;
   }
 
+  // 3b. Ganti Jam (1x Pakai, hari & ruang tetap)
+  if (action === 'gantijam' || action === 'ganti-jam' || action === 'ubahjam' || action === 'jam') {
+    const textAfter = rawText.replace(/^!bot\s+(?:(?:jadwal|kuliah)\s+)?(?:gantijam|ganti-jam|ubahjam|jam)\s*/i, '').trim();
+    const parsed = parseGantiJamInput(textAfter);
+
+    if (!parsed) {
+      await reply(
+        `❌ Format ganti jam tidak valid!\n\n` +
+        `*Format:* \`!bot kuliah gantijam <matkul> <mulai>-<selesai> [alasan]\`\n` +
+        `*Alias:* \`!bot gantijam <matkul> <mulai>-<selesai> [alasan]\`\n\n` +
+        `*Contoh:*\n` +
+        `• \`!bot gantijam kalkulus 10:00-12:00\`\n` +
+        `• \`!bot gantijam kalkulus 10:00 dosen rapat\` _(jam selesai otomatis ikut durasi asli)_`
+      );
+      return;
+    }
+
+    const schedule = await jadwalService.findScheduleByQuery(String(parsed.courseQuery));
+    if (!schedule) {
+      await reply(`❌ Jadwal mata kuliah "${parsed.courseQuery}" tidak ditemukan.\nKetik \`!bot jadwal\` untuk melihat daftar jadwal.`);
+      return;
+    }
+
+    const finalEndTime = parsed.endTime || addDurationHm(parsed.startTime, schedule.start_time, schedule.end_time);
+    let res;
+    try {
+      res = await jadwalService.setClassTimeChanged(schedule.id, {
+        startTime: parsed.startTime,
+        endTime: finalEndTime,
+        reason: parsed.reason
+      });
+    } catch (err) {
+      await reply(`❌ ${err.message}`);
+      return;
+    }
+
+    const meetingDateStr = res.override_date
+      ? formatter.formatDateIndo(new Date(res.override_date))
+      : schedule.day_of_week.toUpperCase();
+
+    const annText =
+      `📢 *PENGUMUMAN: PERUBAHAN JAM KULIAH* ⏰\n\n` +
+      `Diberitahukan kepada seluruh rekan kelas bahwa jam perkuliahan berikut diubah untuk pertemuan terdekat:\n\n` +
+      `📖 *Mata Kuliah* : *${schedule.course_name}*\n` +
+      `👩‍🏫 *Dosen*       : ${schedule.lecturer}\n` +
+      `🗓️ *Pertemuan*   : *${schedule.day_of_week.toUpperCase()}* (${meetingDateStr})\n` +
+      `🕧 *Waktu*       : ~${formatter.formatTime(schedule.start_time)} s.d ${formatter.formatTime(schedule.end_time)}~ → *${formatter.formatTime(res.override_start_time)} s.d ${formatter.formatTime(res.override_end_time)} WIB*\n` +
+      `📍 *Ruangan*     : ${schedule.note || 'Sesuai jadwal'}\n` +
+      (res.status_note ? `📝 *Keterangan*  : ${res.status_note}\n` : '') +
+      `\n_Pengingat otomatis H-3 Jam & H-0 akan disesuaikan dengan jam baru. Status otomatis normal kembali setelah kuliah selesai._ 🚀`;
+
+    await broadcastAnnouncement(sock, messageInfo, annText, reply);
+    return;
+  }
+
   // 4. Pindah Jadwal (Kuliah Pengganti)
   if (action === 'pindah' || action === 'ganti' || action === 'reschedule') {
     const textAfter = rawText.replace(/^!bot\s+(?:jadwal\s+|kuliah\s+)(?:pindah|ganti|reschedule)\s*/i, '').trim();
@@ -1570,6 +1690,7 @@ export async function handleKuliahCommand(rawText, args, messageInfo, reply, isA
     `• \`!bot kuliah\` : Cek status khusus kuliah aktif\n` +
     `• \`!bot kuliah batal <matkul> [alasan]\`\n` +
     `• \`!bot kuliah online <matkul> <link/info>\`\n` +
+    `• \`!bot kuliah gantijam <matkul> <mulai>-<selesai> [alasan]\` (alias: \`!bot gantijam\`)\n` +
     `• \`!bot kuliah pindah <matkul> <hari> <jam> [ruang]\`\n` +
     `• \`!bot kuliah normal <matkul>\``
   );
@@ -1745,8 +1866,8 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
 
     const isKasAdmin = subCmd === 'kas' && ['masuk', 'keluar', 'del', 'hapus', 'reset', 'koreksi'].includes((args[2] || '').toLowerCase());
     const isMemberAdmin = (subCmd === 'member' && ['tambah', 'add', 'hapus', 'del'].includes((args[2] || '').toLowerCase())) || (subCmd === 'member' && (args[2] || '').toLowerCase() === 'nim' && args[4]);
-    const isJadwalAdmin = subCmd === 'jadwal' && ['tambah', 'add', 'hapus', 'del', 'batal', 'online', 'pindah', 'normal', 'reset', 'cancel', 'kosong', 'daring', 'zoom', 'ganti', 'reschedule'].includes((args[2] || '').toLowerCase());
-    const isKuliahAdmin = subCmd === 'kuliah' && ['batal', 'online', 'pindah', 'normal', 'reset', 'cancel', 'kosong', 'daring', 'zoom', 'ganti', 'reschedule'].includes((args[2] || '').toLowerCase());
+    const isJadwalAdmin = subCmd === 'jadwal' && ['tambah', 'add', 'hapus', 'del', 'batal', 'online', 'gantijam', 'ganti-jam', 'ubahjam', 'jam', 'pindah', 'normal', 'reset', 'cancel', 'kosong', 'daring', 'zoom', 'ganti', 'reschedule'].includes((args[2] || '').toLowerCase());
+    const isKuliahAdmin = (subCmd === 'kuliah' && ['batal', 'online', 'gantijam', 'ganti-jam', 'ubahjam', 'jam', 'pindah', 'normal', 'reset', 'cancel', 'kosong', 'daring', 'zoom', 'ganti', 'reschedule'].includes((args[2] || '').toLowerCase())) || ['gantijam', 'ganti-jam', 'ubahjam'].includes(subCmd);
     const isTugasAdmin = (subCmd === 'tugas' && args[2] && !['list'].includes(args[2].toLowerCase())) || (subCmd === 'jadwal' && (args[2] || '').toLowerCase() === 'tugas' && args[3] && !['list'].includes(args[3].toLowerCase()));
     const isSpinAdmin = ['spin', 'acak'].includes(subCmd);
     const isMingguTenangAdmin = subCmd === 'minggu-tenang' && (args[2] || args[3]) && !['status', 'help'].includes(((args[1] === 'minggu' ? args[3] : args[2]) || '').toLowerCase());
@@ -1807,9 +1928,10 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
 • \`!bot jadwal\` : Lihat jadwal kuliah hari ini & mingguan.
 • \`!bot jadwal tambah <hari>|<jam>|<matkul>|<dosen>|<note>\`
 • \`!bot jadwal hapus <matkul>\` : Hapus jadwal perkuliahan.
-• \`!bot kuliah\` : Cek status perkuliahan khusus (batal/online/pindah).
+• \`!bot kuliah\` : Cek status perkuliahan khusus (batal/online/ganti jam/pindah).
 • \`!bot kuliah batal <matkul> [alasan]\` : Tandai kelas kosong/batal 1x (Admin).
 • \`!bot kuliah online <matkul> <link>\` : Alihkan kelas jadi online 1x (Admin).
+• \`!bot gantijam <matkul> <mulai>-<selesai> [alasan]\` : Ganti jam kuliah 1x (Admin).
 • \`!bot kuliah pindah <matkul> <hari> <jam> [ruang]\` : Pindah jadwal/kuliah pengganti 1x (Admin).
 • \`!bot kuliah normal <matkul>\` : Kembalikan status kuliah ke normal (Admin).
 
@@ -2546,7 +2668,7 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
           await reply(outText.trim());
         } else if (action === 'tugas') {
           await handleTugasCommand(rawText, ['!bot', 'tugas', ...args.slice(3)], reply);
-        } else if (['batal', 'online', 'pindah', 'normal', 'reset', 'cancel', 'kosong', 'daring', 'zoom', 'ganti', 'reschedule'].includes(action)) {
+        } else if (['batal', 'online', 'gantijam', 'ganti-jam', 'ubahjam', 'jam', 'pindah', 'normal', 'reset', 'cancel', 'kosong', 'daring', 'zoom', 'ganti', 'reschedule'].includes(action)) {
           await handleKuliahCommand(rawText, ['!bot', 'kuliah', ...args.slice(2)], messageInfo, reply, isAdmin, sock);
         } else if (action === 'tambah') {
           const parsed = parseScheduleLines(rawText);
@@ -2626,6 +2748,13 @@ export async function handleCommand(sock, messageInfo, isAdmin = false) {
             '• `!bot tugas <matkul> <catatan>`'
           );
         }
+        break;
+      }
+
+      case 'gantijam':
+      case 'ganti-jam':
+      case 'ubahjam': {
+        await handleKuliahCommand(rawText, ['!bot', 'kuliah', 'gantijam', ...args.slice(2)], messageInfo, reply, isAdmin, sock);
         break;
       }
 

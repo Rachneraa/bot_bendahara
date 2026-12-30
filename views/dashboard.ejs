@@ -101,8 +101,11 @@
         <tbody>
           <% weekSchedules.forEach((s, idx) => { %>
             <%
-              const startT = formatter.formatTime(s.status_override === 'pindah' && s.override_start_time ? s.override_start_time : s.start_time);
-              const endT = formatter.formatTime(s.status_override === 'pindah' && s.override_end_time ? s.override_end_time : s.end_time);
+              const hasTimeOverride = (s.status_override === 'ganti_jam' || s.status_override === 'online') && s.override_start_time && s.override_end_time;
+              const startT = formatter.formatTime(s.status_override === 'pindah' && s.override_start_time ? s.override_start_time : (hasTimeOverride ? s.override_start_time : s.start_time));
+              const endT = formatter.formatTime(s.status_override === 'pindah' && s.override_end_time ? s.override_end_time : (hasTimeOverride ? s.override_end_time : s.end_time));
+              const origStartT = formatter.formatTime(s.start_time);
+              const origEndT = formatter.formatTime(s.end_time);
               const dayName = s.status_override === 'pindah' && s.override_day ? s.override_day : s.day_of_week;
             %>
             <tr>
@@ -111,9 +114,21 @@
               <td><%= s.lecturer %></td>
               <td>
                 <span class="schedule-day-pill"><%= dayName %></span>
-                <span><%= startT %> - <%= endT %></span>
+                <% if (hasTimeOverride) { %>
+                  <span style="text-decoration: line-through; opacity: 0.55; font-size: 0.85em;"><%= origStartT %> - <%= origEndT %></span>
+                  <strong style="color: <%= s.status_override === 'ganti_jam' ? '#fbbf24' : '#93c5fd' %>;">→ <%= startT %> - <%= endT %></strong>
+                <% } else { %>
+                  <span><%= startT %> - <%= endT %></span>
+                <% } %>
               </td>
-              <td><%= s.note || '-' %></td>
+              <td>
+                <%= s.note || '-' %>
+                <% if (s.status_override === 'ganti_jam') { %>
+                  <div style="font-size: 0.78rem; color: #fbbf24; margin-top: 2px;">⏰ Ganti Jam<%= s.status_note ? `: ${s.status_note}` : '' %></div>
+                <% } else if (s.status_override === 'online') { %>
+                  <div style="font-size: 0.78rem; color: #93c5fd; margin-top: 2px;">💻 Online<%= hasTimeOverride ? ' (Ganti Jam)' : '' %>: <%= s.status_note || 'Via daring' %></div>
+                <% } %>
+              </td>
             </tr>
           <% }) %>
         </tbody>

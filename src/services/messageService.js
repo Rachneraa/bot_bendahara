@@ -54,15 +54,24 @@ export function renderTemplate(templateStr, variables = {}) {
 
 export function buildReminderMessage(templateStr, schedule) {
   const isPindah = schedule.status_override === 'pindah';
-  const effectiveStart = isPindah && schedule.override_start_time ? schedule.override_start_time : schedule.start_time;
-  const effectiveEnd = isPindah && schedule.override_end_time ? schedule.override_end_time : schedule.end_time;
-  const jam = `${formatTime(effectiveStart)} s.d ${formatTime(effectiveEnd)}`;
+  const isGantiJam = schedule.status_override === 'ganti_jam';
+  const isOnline = schedule.status_override === 'online';
+  const hasTimeOverride = Boolean(schedule.override_start_time && schedule.override_end_time);
+
+  const effectiveStart = (isPindah || isGantiJam || isOnline) && schedule.override_start_time ? schedule.override_start_time : schedule.start_time;
+  const effectiveEnd = (isPindah || isGantiJam || isOnline) && schedule.override_end_time ? schedule.override_end_time : schedule.end_time;
+  let jam = `${formatTime(effectiveStart)} s.d ${formatTime(effectiveEnd)}`;
+  if ((isGantiJam || isOnline) && hasTimeOverride) {
+    jam = `~${formatTime(schedule.start_time)} s.d ${formatTime(schedule.end_time)}~ → *${formatTime(effectiveStart)} s.d ${formatTime(effectiveEnd)}*`;
+  }
 
   let lokasi = schedule.note ? schedule.note.trim() : 'Sesuai jadwal';
-  if (schedule.status_override === 'online') {
+  if (isOnline) {
     lokasi = `💻 KULIAH ONLINE (DARING)\n  🔗 Link: ${schedule.status_note || 'Via online'}`;
   } else if (isPindah) {
     lokasi = `${schedule.override_location || lokasi} (Kuliah Pengganti)`;
+  } else if (isGantiJam && schedule.status_note && schedule.status_note.trim()) {
+    lokasi = `${lokasi} (Ganti Jam: ${schedule.status_note.trim()})`;
   }
 
   const hasTask = schedule.temp_note && schedule.temp_note.trim();
@@ -104,7 +113,9 @@ export function buildDailyScheduleMessage(templateStr, schedules, dayName) {
     listStr = schedules.map(s => {
       const isBatal = s.status_override === 'batal';
       const isOnline = s.status_override === 'online';
+      const isGantiJam = s.status_override === 'ganti_jam';
       const isPindah = s.status_override === 'pindah';
+      const hasTimeOverride = Boolean(s.override_start_time && s.override_end_time);
 
       if (isBatal) {
         let card = `• ❌ ~📖 *${s.course_name}*~ *(DIBATALKAN / KOSONG)*\n`;
@@ -115,9 +126,25 @@ export function buildDailyScheduleMessage(templateStr, schedules, dayName) {
       }
 
       if (isOnline) {
-        let card = `• 💻 📖 *${s.course_name}* *(KULIAH ONLINE)*\n`;
-        card += `  🕧 ${formatTime(s.start_time)} s.d ${formatTime(s.end_time)} WIB\n`;
+        let card = `• 💻 📖 *${s.course_name}* *(KULIAH ONLINE${hasTimeOverride ? ' • GANTI JAM' : ''})*\n`;
+        if (hasTimeOverride) {
+          card += `  🕧 ~${formatTime(s.start_time)} s.d ${formatTime(s.end_time)}~ → *${formatTime(s.override_start_time)} s.d ${formatTime(s.override_end_time)} WIB*\n`;
+        } else {
+          card += `  🕧 ${formatTime(s.start_time)} s.d ${formatTime(s.end_time)} WIB\n`;
+        }
         card += `  🔗 Link: ${s.status_note || 'Via daring'}\n`;
+        card += `  👩‍🏫 ${s.lecturer}`;
+        if (s.temp_note) card += `\n  📌 *Tugas/Bawaan:* ${s.temp_note}`;
+        return card;
+      }
+
+      if (isGantiJam) {
+        const effectiveStart = s.override_start_time || s.start_time;
+        const effectiveEnd = s.override_end_time || s.end_time;
+        let card = `• ⏰ 📖 *${s.course_name}* *(GANTI JAM)*\n`;
+        card += `  🕧 ~${formatTime(s.start_time)} s.d ${formatTime(s.end_time)}~ → *${formatTime(effectiveStart)} s.d ${formatTime(effectiveEnd)} WIB*\n`;
+        if (s.note) card += `  📍 ${s.note}\n`;
+        if (s.status_note) card += `  📝 Alasan: ${s.status_note}\n`;
         card += `  👩‍🏫 ${s.lecturer}`;
         if (s.temp_note) card += `\n  📌 *Tugas/Bawaan:* ${s.temp_note}`;
         return card;

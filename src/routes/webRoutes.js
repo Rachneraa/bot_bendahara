@@ -1058,6 +1058,12 @@ router.post('/schedules/status/:id', requireAuth, async (req, res) => {
       status_type,
       status_reason,
       status_link,
+      online_change_time,
+      online_start_time,
+      online_end_time,
+      ganti_start_time,
+      ganti_end_time,
+      ganti_reason,
       new_day,
       new_start_time,
       new_end_time,
@@ -1089,10 +1095,19 @@ router.post('/schedules/status/:id', requireAuth, async (req, res) => {
         `📝 *Keterangan*  : ${updated.status_note}\n\n` +
         `_Pengingat otomatis untuk pertemuan ini dinonaktifkan. Jadwal akan otomatis kembali normal setelah jam perkuliahan selesai._ 🚀`;
     } else if (status_type === 'online') {
-      const updated = await jadwalService.setClassOnline(id, status_link);
+      const changeOnlineTime = Boolean(online_change_time);
+      const updated = await jadwalService.setClassOnline(
+        id,
+        status_link,
+        null,
+        changeOnlineTime ? { startTime: online_start_time, endTime: online_end_time } : {}
+      );
       const meetingDateStr = updated.override_date
         ? formatter.formatDateIndo(new Date(updated.override_date))
         : schedule.day_of_week.toUpperCase();
+      const timeLine = (updated.override_start_time && updated.override_end_time)
+        ? `~${formatter.formatTime(schedule.start_time)} s.d ${formatter.formatTime(schedule.end_time)}~ → *${formatter.formatTime(updated.override_start_time)} s.d ${formatter.formatTime(updated.override_end_time)} WIB*`
+        : `${formatter.formatTime(schedule.start_time)} s.d ${formatter.formatTime(schedule.end_time)} WIB`;
 
       annText =
         `📢 *PENGUMUMAN: KULIAH ONLINE (DARING)* 💻\n\n` +
@@ -1100,9 +1115,32 @@ router.post('/schedules/status/:id', requireAuth, async (req, res) => {
         `📖 *Mata Kuliah* : *${schedule.course_name}*\n` +
         `👩‍🏫 *Dosen*       : ${schedule.lecturer}\n` +
         `🗓️ *Pertemuan*   : *${schedule.day_of_week.toUpperCase()}* (${meetingDateStr})\n` +
-        `🕧 *Waktu*       : ${formatter.formatTime(schedule.start_time)} s.d ${formatter.formatTime(schedule.end_time)} WIB\n` +
+        `🕧 *Waktu*       : ${timeLine}\n` +
         `💻 *Media/Link*  : ${updated.status_note}\n\n` +
-        `_Pengingat otomatis H-5 & H-0 akan disesuaikan dengan info online. Status otomatis normal kembali setelah jam perkuliahan selesai._ 🚀`;
+        `_Pengingat otomatis H-3 Jam & H-0 akan disesuaikan dengan info online. Status otomatis normal kembali setelah jam perkuliahan selesai._ 🚀`;
+    } else if (status_type === 'ganti_jam') {
+      if (!ganti_start_time || !ganti_end_time) {
+        throw new Error('Jam mulai dan jam selesai baru wajib diisi untuk Ganti Jam.');
+      }
+      const updated = await jadwalService.setClassTimeChanged(id, {
+        startTime: ganti_start_time,
+        endTime: ganti_end_time,
+        reason: ganti_reason
+      });
+      const meetingDateStr = updated.override_date
+        ? formatter.formatDateIndo(new Date(updated.override_date))
+        : schedule.day_of_week.toUpperCase();
+
+      annText =
+        `📢 *PENGUMUMAN: PERUBAHAN JAM KULIAH* ⏰\n\n` +
+        `Diberitahukan kepada seluruh rekan kelas bahwa jam perkuliahan berikut diubah untuk pertemuan terdekat:\n\n` +
+        `📖 *Mata Kuliah* : *${schedule.course_name}*\n` +
+        `👩‍🏫 *Dosen*       : ${schedule.lecturer}\n` +
+        `🗓️ *Pertemuan*   : *${schedule.day_of_week.toUpperCase()}* (${meetingDateStr})\n` +
+        `🕧 *Waktu*       : ~${formatter.formatTime(schedule.start_time)} s.d ${formatter.formatTime(schedule.end_time)}~ → *${formatter.formatTime(updated.override_start_time)} s.d ${formatter.formatTime(updated.override_end_time)} WIB*\n` +
+        `📍 *Ruangan*     : ${schedule.note || 'Sesuai jadwal'}\n` +
+        (updated.status_note ? `📝 *Keterangan*  : ${updated.status_note}\n` : '') +
+        `\n_Pengingat otomatis H-3 Jam & H-0 akan disesuaikan dengan jam baru. Status otomatis normal kembali setelah kuliah selesai._ 🚀`;
     } else if (status_type === 'pindah') {
       if (!new_day || !new_start_time || !new_end_time) {
         throw new Error('Hari baru, jam mulai, dan jam selesai wajib diisi untuk jadwal pengganti.');
